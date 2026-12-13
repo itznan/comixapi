@@ -3,10 +3,15 @@ Document export and compilation utilities for PDF, CBZ, and EPUB formats.
 Supports both ultra-fast aria2c batch downloading and multithreaded Python downloading.
 """
 
+import io
+import os
 import time
 import shutil
+import tempfile
+import threading
 import zipfile
 import subprocess
+import xml.sax.saxutils
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.request
@@ -29,6 +34,43 @@ except ImportError:
 def is_aria2c_available() -> bool:
     """Check if aria2c binary exists in system PATH."""
     return shutil.which("aria2c") is not None
+
+
+def _make_temp_dir(out_path: Path, keep_images: bool) -> Path:
+    """Create temporary image directory (unique per run unless keep_images is enabled)."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if keep_images:
+        temp_dir = out_path.parent / f".tmp_{out_path.stem}"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        return temp_dir
+    return Path(tempfile.mkdtemp(dir=out_path.parent, prefix=f".tmp_{out_path.stem}_"))
+
+
+def _atomic_tmp_path(out_path: Path) -> Path:
+    """Return same-directory temp output path preserving file extension for atomic replace."""
+    return out_path.with_name(f".{out_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp{out_path.suffix}")
+
+
+def _append_image_to_pymupdf(doc_out, img_path: Path) -> bool:
+    """Stream one image page into a PyMuPDF document without holding all decoded bitmaps."""
+    try:
+        with pymupdf.open(str(img_path)) as im_doc:
+            pdf_bytes = im_doc.convert_to_pdf()
+        with pymupdf.open("pdf", pdf_bytes) as page_pdf:
+            doc_out.insert_pdf(page_pdf)
+        return True
+    except Exception:
+        with Image.open(img_path) as im:
+            rgb = im.convert("RGB") if im.mode != "RGB" else im
+            buf = io.BytesIO()
+            rgb.save(buf, format="PNG")
+            if rgb is not im:
+                rgb.close()
+        with pymupdf.open("png", buf.getvalue()) as im_doc:
+            pdf_bytes = im_doc.convert_to_pdf()
+        with pymupdf.open("pdf", pdf_bytes) as page_pdf:
+            doc_out.insert_pdf(page_pdf)
+        return True
 
 
 def download_single_image(img_url: str, save_path: Path, retries: int = 4) -> bool:
@@ -115,19 +157,30 @@ def fetch_chapter_images(
             print("[!] aria2c reported non-zero exit; falling back to internal threads for remaining files...")
             should_use_aria2 = False
 
-    if not should_use_aria2:
-        missing_tasks = [(url, path) for url, path in download_tasks if not path.exists() or path.stat().st_size == 0]
-        if missing_tasks:
-            with tqdm(total=len(download_tasks), desc=desc, unit="img", leave=False) as pbar:
-                pbar.update(len(download_tasks) - len(missing_tasks))
-                with ThreadPoolExecutor(max_workers=concurrency) as executor:
-                    futures = {
-                        executor.submit(download_single_image, url, path): path
-                        for url, path in missing_tasks
-                    }
-                    for f in as_completed(futures):
-                        f.result()
-                        pbar.update(1)
+    missing_tasks = [(url, path) for url, path in download_tasks if not path.exists() or path.stat().st_size == 0]
+    failed_paths = set()
+    if missing_tasks:
+        with tqdm(total=len(download_tasks), desc=desc, unit="img", leave=False) as pbar:
+            pbar.update(len(download_tasks) - len(missing_tasks))
+            with ThreadPoolExecutor(max_workers=concurrency) as executor:
+                futures = {
+                    executor.submit(download_single_image, url, path): path
+                    for url, path in missing_tasks
+                }
+                for future in as_completed(futures):
+                    if not future.result():
+                        failed_paths.add(futures[future])
+                    pbar.update(1)
+
+    failed = [
+        path.name
+        for _, path in download_tasks
+        if path in failed_paths or not path.is_file() or path.stat().st_size == 0
+    ]
+    if failed:
+        print(f"[!] Failed to download {len(failed)} image(s): {', '.join(failed[:5])}{'...' if len(failed) > 5 else ''}")
+        shutil.rmtree(temp_img_dir, ignore_errors=True)
+        raise RuntimeError(f"Failed to download {len(failed)} chapter page(s); refusing to compile an incomplete file.")
 
     return download_tasks
 
@@ -145,7 +198,7 @@ def build_pdf_from_urls(
     if not img_urls:
         return False
 
-    temp_img_dir = pdf_path.parent / f".tmp_{pdf_path.stem}"
+    temp_img_dir = _make_temp_dir(pdf_path, keep_images)
     download_tasks = fetch_chapter_images(
         img_urls=img_urls,
         temp_img_dir=temp_img_dir,
@@ -154,40 +207,59 @@ def build_pdf_from_urls(
         desc=desc
     )
 
+    tmp_pdf = _atomic_tmp_path(pdf_path)
     pil_images = []
     try:
+        sources = []
         if cover_image_path:
             c_path = Path(cover_image_path)
             if c_path.exists() and c_path.stat().st_size > 0:
-                try:
-                    c_im = Image.open(c_path)
-                    if c_im.mode != "RGB":
-                        c_im = c_im.convert("RGB")
-                    pil_images.append(c_im)
-                except Exception as ex:
-                    print(f"[!] Warning: Could not decode cover image {c_path.name}: {ex}")
+                sources.append(c_path)
+        sources.extend(
+            img_path for _, img_path in download_tasks
+            if img_path.exists() and img_path.stat().st_size > 0
+        )
+        if not sources:
+            return False
 
-        for _, img_path in download_tasks:
-            if not img_path.exists() or img_path.stat().st_size == 0:
-                continue
+        if HAS_PYMUPDF:
+            doc_out = pymupdf.open()
             try:
-                im = Image.open(img_path)
+                added = 0
+                for src_path in sources:
+                    try:
+                        if _append_image_to_pymupdf(doc_out, src_path):
+                            added += 1
+                    except Exception as ex:
+                        print(f"[!] Warning: Could not decode image {src_path.name}: {ex}")
+                if not added:
+                    return False
+                doc_out.save(str(tmp_pdf))
+            finally:
+                doc_out.close()
+            os.replace(tmp_pdf, pdf_path)
+            return True
+
+        for src_path in sources:
+            try:
+                im = Image.open(src_path)
                 if im.mode != "RGB":
                     im = im.convert("RGB")
                 pil_images.append(im)
             except Exception as e:
-                print(f"[!] Warning: Could not decode image {img_path.name}: {e}")
+                print(f"[!] Warning: Could not decode image {src_path.name}: {e}")
 
         if not pil_images:
             return False
 
         pil_images[0].save(
-            pdf_path,
+            tmp_pdf,
             save_all=True,
             append_images=pil_images[1:],
             resolution=100.0,
             quality=95
         )
+        os.replace(tmp_pdf, pdf_path)
         return True
 
     finally:
@@ -196,6 +268,7 @@ def build_pdf_from_urls(
                 im.close()
             except Exception:
                 pass
+        tmp_pdf.unlink(missing_ok=True)
         if not keep_images and temp_img_dir.exists():
             shutil.rmtree(temp_img_dir, ignore_errors=True)
 
@@ -280,7 +353,7 @@ def build_cbz_from_urls(
     if not img_urls:
         return False
 
-    temp_img_dir = cbz_path.parent / f".tmp_{cbz_path.stem}"
+    temp_img_dir = _make_temp_dir(cbz_path, keep_images)
     download_tasks = fetch_chapter_images(
         img_urls=img_urls,
         temp_img_dir=temp_img_dir,
@@ -289,13 +362,14 @@ def build_cbz_from_urls(
         desc=desc
     )
 
+    tmp_cbz = _atomic_tmp_path(cbz_path)
     try:
         valid_files = [path for _, path in download_tasks if path.exists() and path.stat().st_size > 0]
         if not valid_files:
             return False
 
         cbz_path.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(cbz_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        with zipfile.ZipFile(tmp_cbz, "w", compression=zipfile.ZIP_STORED) as zf:
             # 1. Embed cover poster if provided
             if cover_image_path:
                 c_path = Path(cover_image_path)
@@ -315,9 +389,11 @@ def build_cbz_from_urls(
             for p in sorted(valid_files, key=lambda x: x.name):
                 zf.write(p, arcname=p.name)
 
+        os.replace(tmp_cbz, cbz_path)
         return cbz_path.exists() and cbz_path.stat().st_size > 0
 
     finally:
+        tmp_cbz.unlink(missing_ok=True)
         if not keep_images and temp_img_dir.exists():
             shutil.rmtree(temp_img_dir, ignore_errors=True)
 
@@ -350,6 +426,7 @@ def merge_cbz_files(
             if c_xml.exists() and c_xml.stat().st_size > 0:
                 out_zf.write(c_xml, arcname="ComicInfo.xml")
 
+        width = max(3, len(str(len(cbz_list))))
         for idx, cbz_file in enumerate(cbz_list, 1):
             p = Path(cbz_file)
             if not p.exists():
@@ -358,7 +435,7 @@ def merge_cbz_files(
                 for item in in_zf.infolist():
                     if item.filename == "ComicInfo.xml" or "000_cover" in item.filename:
                         continue
-                    arcname = f"ch{idx:03d}_{item.filename}"
+                    arcname = f"ch{idx:0{width}d}_{item.filename}"
                     out_zf.writestr(arcname, in_zf.read(item.filename))
 
     return final_cbz_path.exists()
@@ -379,7 +456,7 @@ def build_epub_from_urls(
     if not img_urls:
         return False
 
-    temp_img_dir = epub_path.parent / f".tmp_{epub_path.stem}"
+    temp_img_dir = _make_temp_dir(epub_path, keep_images)
     download_tasks = fetch_chapter_images(
         img_urls=img_urls,
         temp_img_dir=temp_img_dir,
@@ -388,13 +465,14 @@ def build_epub_from_urls(
         desc=desc
     )
 
+    tmp_epub = _atomic_tmp_path(epub_path)
     try:
         valid_files = [path for _, path in download_tasks if path.exists() and path.stat().st_size > 0]
         if not valid_files:
             return False
 
         epub_path.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(epub_path, "w") as zf:
+        with zipfile.ZipFile(tmp_epub, "w") as zf:
             # 1. mimetype (must be uncompressed at offset 0)
             zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
 
@@ -459,10 +537,10 @@ def build_epub_from_urls(
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<!DOCTYPE html>\n'
                 '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\n'
-                f'<head><title>{title}</title></head>\n'
+                f'<head><title>{xml.sax.saxutils.escape(title)}</title></head>\n'
                 '<body>\n'
                 '  <nav epub:type="toc" id="toc">\n'
-                f'    <h1>{title}</h1>\n'
+                f'    <h1>{xml.sax.saxutils.escape(title)}</h1>\n'
                 '    <ol>\n'
                 f'      <li><a href="{ordered_pages[0][1]}">Start Reading</a></li>\n'
                 '    </ol>\n'
@@ -479,8 +557,8 @@ def build_epub_from_urls(
                 '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">\n'
                 '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
                 f'    <dc:identifier id="pub-id">urn:uuid:comix-{int(time.time())}</dc:identifier>\n'
-                f'    <dc:title>{title}</dc:title>\n'
-                f'    <dc:creator>{author}</dc:creator>\n'
+                f'    <dc:title>{xml.sax.saxutils.escape(title)}</dc:title>\n'
+                f'    <dc:creator>{xml.sax.saxutils.escape(author)}</dc:creator>\n'
                 '    <dc:language>en</dc:language>\n'
                 f'    <meta property="dcterms:modified">{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}</meta>\n'
                 '  </metadata>\n'
@@ -494,8 +572,10 @@ def build_epub_from_urls(
             )
             zf.writestr("OEBPS/content.opf", content_opf.encode("utf-8"))
 
+        os.replace(tmp_epub, epub_path)
         return epub_path.exists() and epub_path.stat().st_size > 0
 
     finally:
+        tmp_epub.unlink(missing_ok=True)
         if not keep_images and temp_img_dir.exists():
             shutil.rmtree(temp_img_dir, ignore_errors=True)

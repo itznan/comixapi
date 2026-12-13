@@ -1,10 +1,8 @@
 import json
 import xml.etree.ElementTree as ET
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from src.api.client import ComixAPI
-from src.downloader.core import ComixDownloader
 
 
 def test_get_following_titles_pagination_and_folder_filtering():
@@ -146,92 +144,3 @@ def test_export_user_bookmarks_formats():
         json_data = api.export_user_bookmarks("json")
         parsed = json.loads(json_data)
         assert parsed[0]["title"] == "Solo Leveling"
-
-
-def test_sync_library_dry_run_and_skipping(tmp_path):
-    mock_following = [
-        {
-            "title": "Sample Manhwa",
-            "hid": "sample-hid",
-            "bookmarkPivot": {"folderId": 1, "userChapter": 2},
-            "latestChapter": 5
-        }
-    ]
-
-    # Pre-create chapter 1 and 2 PDFs on disk
-    manga_dir = tmp_path / "Sample Manhwa"
-    manga_dir.mkdir(parents=True)
-    ch1_pdf = manga_dir / "Sample Manhwa - Ch 001.pdf"
-    ch1_pdf.write_text("pdf dummy content")
-    ch2_pdf = manga_dir / "Sample Manhwa - Ch 002.pdf"
-    ch2_pdf.write_text("pdf dummy content")
-
-    raw_chapters = [
-        {"number": 1, "hid": "c1"},
-        {"number": 2, "hid": "c2"},
-        {"number": 3, "hid": "c3"},
-        {"number": 4, "hid": "c4"},
-    ]
-
-    with patch.object(ComixAPI, "get_following_titles", return_value=mock_following), \
-         patch.object(ComixAPI, "bootstrap"), \
-         patch.object(ComixAPI, "fetch_all_chapters", return_value=raw_chapters), \
-         patch.object(ComixDownloader, "download_chapter", return_value=Path("dummy.pdf")) as mock_download:
-
-        # 1. Dry run: should not call download_chapter
-        ComixDownloader.sync_library(
-            downloader_options={"output_dir": str(tmp_path)},
-            dry_run=True
-        )
-        assert mock_download.call_count == 0
-
-        # 2. Real sync: should only download Ch 3 and Ch 4 (since Ch 1 and 2 already exist)
-        ComixDownloader.sync_library(
-            downloader_options={"output_dir": str(tmp_path)},
-            dry_run=False
-        )
-        assert mock_download.call_count == 2
-        downloaded_ch_nums = [call[0][0]["number"] for call in mock_download.call_args_list]
-        assert downloaded_ch_nums == [3, 4]
-
-
-def test_sync_library_unread_only(tmp_path):
-    mock_following = [
-        {
-            "title": "Action Hero",
-            "hid": "hero-hid",
-            "bookmarkPivot": {"folderId": 1, "userChapter": 10},
-            "latestChapter": 15
-        }
-    ]
-
-    raw_chapters = [
-        {"number": 9, "hid": "c9"},
-        {"number": 10, "hid": "c10"},
-        {"number": 11, "hid": "c11"},
-        {"number": 12, "hid": "c12"},
-    ]
-
-    with patch.object(ComixAPI, "get_following_titles", return_value=mock_following), \
-         patch.object(ComixAPI, "bootstrap"), \
-         patch.object(ComixAPI, "fetch_all_chapters", return_value=raw_chapters), \
-         patch.object(ComixDownloader, "download_chapter", return_value=Path("dummy.pdf")) as mock_download:
-
-        # With unread_only=True, only chapters > 10 should be downloaded (Ch 11 and 12)
-        ComixDownloader.sync_library(
-            unread_only=True,
-            downloader_options={"output_dir": str(tmp_path)}
-        )
-        assert mock_download.call_count == 2
-        downloaded_ch_nums = [call[0][0]["number"] for call in mock_download.call_args_list]
-        assert downloaded_ch_nums == [11, 12]
-
-
-def test_list_history_non_interactive():
-    mock_history = [
-        {"title": "Nano Machine", "hid": "nano-machine", "lastReadChapter": 200, "latestChapter": 220}
-    ]
-
-    with patch.object(ComixAPI, "get_user_history", return_value=mock_history):
-        results = ComixDownloader.list_history(interactive=False)
-        assert results == mock_history

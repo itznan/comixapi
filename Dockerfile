@@ -18,8 +18,12 @@ COPY src/ ./src/
 COPY comix_signer.js .
 COPY main.py .
 
-# Create downloads volume mount point
-RUN mkdir -p /app/downloads
+# Create non-root user and writable downloads / cache directories
+RUN groupadd -r app && useradd -r -g app -m -s /usr/sbin/nologin app \
+    && mkdir -p /app/downloads /home/app/.cache/comixapi \
+    && chown -R app:app /app /home/app
+
+USER app
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app

@@ -4,13 +4,12 @@ Unit tests for Curated Collections & Reading Lists Downloader (/collections/{id}
 
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 # Add project root to sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.api import ComixAPI
-from src.downloader import ComixDownloader
 
 
 def test_parse_collection_id():
@@ -74,28 +73,3 @@ def test_get_collection_items_with_pagination():
     assert items[0]["title"] == "Series A"
     assert items[1]["title"] == "Series B"
     assert items[2]["title"] == "Series C"
-
-
-def test_collection_dry_run_simulation(capsys):
-    mock_items = [
-        {"id": 1, "hid": "m1", "title": "Title One", "url": "/title/m1-title-one", "latestChapter": 50},
-        {"id": 2, "hid": "m2", "title": "Title Two", "url": "/title/m2-title-two", "latestChapter": 100},
-    ]
-
-    with patch.object(ComixAPI, "get_collection", return_value={"name": "Curated Best"}), \
-         patch.object(ComixAPI, "get_collection_items", return_value=mock_items), \
-         patch.object(ComixAPI, "close"):
-
-        result = ComixDownloader.collection(
-            collection_target="https://comix.li/collection/77-curated-best",
-            interactive=False,
-            dry_run=True,
-            downloader_options={"chapter_range": "latest"}
-        )
-
-        assert result == mock_items
-        captured = capsys.readouterr().out
-        assert "Curated Best" in captured
-        assert "Title One" in captured
-        assert "Title Two" in captured
-        assert "[DRY RUN]" in captured

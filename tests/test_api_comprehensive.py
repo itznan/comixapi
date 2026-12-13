@@ -27,6 +27,24 @@ def test_parse_comic_url_with_title_prefix():
     assert api.manga_slug == "emqg8-solo-leveling"
 
 
+def test_bootstrap_keeps_security_bundle_inside_cache(tmp_path):
+    api = ComixAPI("emqg8-solo-leveling")
+    api.cache_dir = tmp_path / "cache"
+    api.cache_dir.mkdir()
+    html = '<meta name="cfg" content="cfg-token"><script src="https://assets.example/main-abcd.js"></script>'
+    api._http_get = MagicMock(side_effect=[
+        html,
+        '"./secure-../../../outside.js"',
+        "security bundle"
+    ])
+
+    with patch("src.api.client.NodeSignerBridge"):
+        api.bootstrap()
+
+    assert (api.cache_dir / "outside.js").read_text(encoding="utf-8") == "security bundle"
+    assert not (tmp_path / "outside.js").exists()
+
+
 def test_client_close_safe():
     """Verify close safely terminates bridge and sets to None."""
     api = ComixAPI("")
@@ -120,6 +138,104 @@ def test_fetch_chapters_page_auto_bootstrap_and_scan_group():
     assert len(res["chapters"]) == 1
     assert res["chapters"][0]["scanlation_group"]["name"] == "Asura"
     assert res["pagination"]["total"] == 1
+    api.bridge.sign.assert_called_once_with(
+        "/manga/emqg8/chapters",
+        params={"page": 1, "limit": 30, "lang": "en"}
+    )
+
+
+def test_search_titles_signs_filters_and_returns_decrypted_results():
+    api = ComixAPI("")
+    api.bridge = MagicMock()
+    api.bridge.sign.return_value = {"limit": 5, "page": 2, "keyword": "solo"}
+    api.bridge.decrypt.return_value = {"result": {"items": [{"title": "Solo Leveling"}]}}
+    api._http_get = MagicMock(return_value={"encrypted": True})
+
+    results = api.search_titles(keyword=" solo ", limit=5, page=2)
+
+    assert results == [{"title": "Solo Leveling"}]
+    api.bridge.sign.assert_called_once_with("/manga", params={
+        "limit": 5,
+        "page": 2,
+        "keyword": "solo"
+    })
+    api.bridge.decrypt.assert_called_once_with("/manga", {"encrypted": True})
+    api._http_get.assert_called_once()
+
+
+def test_node_signer_bridge_sign_decrypt_and_kill_on_timeout():
+    import json
+    import subprocess
+    from src.bridge import NodeSignerBridge
+
+    bridge = NodeSignerBridge.__new__(NodeSignerBridge)
+    bridge._msg_id = 0
+    bridge.proc = MagicMock()
+    bridge.proc.stdout.readline.side_effect = [
+        json.dumps({"id": 1, "success": True, "params": {"token": "signed"}}) + "\n",
+        json.dumps({"id": 2, "success": True, "data": {"title": "decoded"}}) + "\n"
+    ]
+
+    assert bridge.sign("/manga", params={"page": 1}) == {"token": "signed"}
+    assert bridge.decrypt("/manga", {"encrypted": True}) == {"title": "decoded"}
+    assert json.loads(bridge.proc.stdin.write.call_args_list[0].args[0])["id"] == 1
+    assert json.loads(bridge.proc.stdin.write.call_args_list[1].args[0])["id"] == 2
+
+    bridge.proc.poll.return_value = None
+    bridge.proc.wait.side_effect = [subprocess.TimeoutExpired("node", 2), 0]
+    bridge.close()
+    bridge.proc.kill.assert_called_once()
+
+
+def test_node_signer_bridge_executes_real_signer_script(tmp_path):
+    import shutil
+    from src.bridge import NodeSignerBridge
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js not installed")
+
+    signer_js = Path(__file__).resolve().parent.parent / "comix_signer.js"
+    secure_js = tmp_path / "secure-test.js"
+    secure_js.write_text(
+        "function builder(ax) {\n"
+        "  ax.interceptors.request.use(async (cfg) => ({ ...cfg, params: { ...cfg.params, _sig: 'ok' } }));\n"
+        "  ax.interceptors.response.use(async (res) => ({ data: { result: res.data } }));\n"
+        "}\n"
+        "export { builder as Lu };\n",
+        encoding="utf-8",
+    )
+
+    bridge = NodeSignerBridge(str(signer_js), str(secure_js), "cfg", "hid1", base_url="https://comix.st")
+    try:
+        assert bridge.sign("/manga", {"page": 1}) == {"page": 1, "_sig": "ok"}
+        assert bridge.decrypt("/manga", {"status": 200, "result": "raw"}) == {"result": {"status": 200, "result": "raw"}}
+    finally:
+        bridge.close()
+
+
+def test_comix_api_shared_session_reuses_bridge(tmp_path):
+    ComixAPI._shared_sessions.clear()
+    html = '<meta name="cfg" content="cfg-token"><script src="https://assets.example/main-abcd.js"></script>'
+    mock_bridge = MagicMock()
+    mock_bridge.proc.poll.return_value = None
+
+    with patch("src.api.client.NodeSignerBridge", return_value=mock_bridge) as bridge_cls:
+        api1 = ComixAPI("", shared=True)
+        api1.cache_dir = tmp_path
+        api1._http_get = MagicMock(side_effect=[html, '"./secure-shared.js"', "bundle"])
+        api1.bootstrap()
+        api1.close()
+        assert mock_bridge.close.call_count == 0
+
+        api2 = ComixAPI("", shared=True)
+        api2.cache_dir = tmp_path
+        api2._http_get = MagicMock(side_effect=AssertionError("should reuse cached session"))
+        api2.bootstrap()
+        assert api2.bridge is mock_bridge
+        assert bridge_cls.call_count == 1
+        api2.close()
+
+    ComixAPI._shared_sessions.clear()
 
 
 def test_user_following_unrecognized_folder_returns_empty():

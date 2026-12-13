@@ -62,7 +62,7 @@ def test_api_health():
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "healthy"
-    assert data["version"] == "2.1.0"
+    assert data["version"] == "2.2.0"
     assert data["swagger_ui"] == "/docs"
     assert "authenticated_session" not in data
     assert "cookie_file" not in data

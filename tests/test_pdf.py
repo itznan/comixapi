@@ -90,3 +90,30 @@ def test_download_single_image_referer_only_for_comix_li(tmp_path):
     with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
         assert download_single_image("https://pq4.mattspace.site/hi/page.webp", tmp_path / "page.webp") is True
         assert "Referer" not in mock_open.call_args[0][0].headers
+
+
+def test_build_pdf_from_urls_streams_and_cleans_temp_dir(tmp_path):
+    from src.pdf import build_pdf_from_urls
+
+    out_pdf = tmp_path / "chapter.pdf"
+    p1 = tmp_path / "src_1.jpg"
+    p2 = tmp_path / "src_2.jpg"
+    create_dummy_image(p1, color="red")
+    create_dummy_image(p2, color="green")
+
+    def fake_fetch(img_urls, temp_img_dir, **kwargs):
+        temp_img_dir.mkdir(parents=True, exist_ok=True)
+        dst1 = temp_img_dir / "page_0000.jpg"
+        dst2 = temp_img_dir / "page_0001.jpg"
+        dst1.write_bytes(p1.read_bytes())
+        dst2.write_bytes(p2.read_bytes())
+        return [(img_urls[0], dst1), (img_urls[1], dst2)]
+
+    with patch("src.pdf.fetch_chapter_images", side_effect=fake_fetch):
+        assert build_pdf_from_urls(["https://example.com/1.jpg", "https://example.com/2.jpg"], out_pdf) is True
+
+    assert out_pdf.exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".tmp_")]
+    if HAS_PYMUPDF:
+        with pymupdf.open(str(out_pdf)) as doc:
+            assert doc.page_count == 2

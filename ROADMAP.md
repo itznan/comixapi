@@ -19,7 +19,7 @@ A curated roadmap of implemented capabilities, architectural enhancements, and f
 - [x] **Interactive Swagger UI & Web API Server**: Built-in FastAPI application providing interactive OpenAPI documentation, Swagger UI (`/docs`), ReDoc (`/redoc`), and REST endpoints.
 - [x] **CORS & CORP Image Proxy (`/api/image`)**: Built-in image proxy providing permissive cross-origin headers to safely embed manga pages and posters into web applications.
 - [x] **SFW Content Filtering (`?sfw=true`)**: Single query parameter content filter to suppress mature/NSFW titles across `/home`, `/search`, `/browse`, `/filter`, and `/api/manga/{id}`.
-- [x] **Comprehensive Test Suite**: 96 automated tests using `pytest` covering all modules, formats, API calls, and Web server endpoints.
+- [x] **Comprehensive Test Suite**: Automated test suite using `pytest` covering API client, format compilers, security checks, and web server endpoints.
 
 ---
 

@@ -3,6 +3,7 @@ Automated verification script to check every ComixAPI command / endpoint one by 
 Validates HTTP status codes, output formats, schemas, headers, and parameter handling.
 """
 
+import socket
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -71,7 +72,10 @@ def verify_all():
     mock_resp.headers = {"Content-Type": "image/jpeg"}
     mock_resp.__enter__.return_value = mock_resp
     mock_resp.__exit__.return_value = None
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    mock_opener = MagicMock()
+    mock_opener.open.return_value = mock_resp
+    with patch("src.server.socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]), \
+         patch("urllib.request.build_opener", return_value=mock_opener):
         resp = client.get("/api/image?url=https://comix.li/images/covers/sample.jpg")
         passed = (
             resp.status_code == 200 and

@@ -4,15 +4,12 @@ Core Comix download orchestration: chapter filtering, deduplication, PDF/CBZ/EPU
 
 from pathlib import Path
 from ..api import ComixAPI
-from ..utils import sanitize_filename, parse_chapter_spec, print_groups_table
+from ..utils import sanitize_filename, parse_chapter_spec
 from ..pdf import build_pdf_from_urls, merge_pdf_files, build_cbz_from_urls, merge_cbz_files, build_epub_from_urls
 from ..metadata import save_comic_info_xml, download_cover, generate_comic_info_xml
-from .interactive import InteractiveSearchMixin
-from .sync import SyncMixin
-from .collections import CollectionDownloaderMixin
 
 
-class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMixin):
+class ComixDownloader:
     """Orchestrates chapter discovery, image downloading, and multi-format document compilation for Comix."""
 
     def __init__(self, target_url: str = "", output_dir: str = None,
@@ -331,7 +328,7 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
                     merged_path = self.output_dir / f"{merged_stem}.cbz"
                     merge_cbz_files(downloaded_files, merged_path, cover_image_path=merged_cover, comic_info_xml_path=comicinfo_path)
                 elif self.export_format == "epub":
-                    pass
+                    print("[!] Warning: --merge is not supported for EPUB format; kept individual chapter EPUBs.")
                 else:
                     merged_path = self.output_dir / f"{merged_stem}.pdf"
                     merge_pdf_files(downloaded_files, merged_path, cover_image_path=merged_cover)
@@ -339,16 +336,5 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
             print(f"\n[OK] Finished downloading! {len(downloaded_files)} {self.export_format.upper()} files saved in:")
             print(f"    {self.output_dir.resolve()}")
 
-        finally:
-            self.api.close()
-
-    def list_groups(self) -> list:
-        """Display all scanlation groups that contributed to this title."""
-        try:
-            self.api.bootstrap()
-            groups = self.api.get_manga_groups()
-            title = self.api.manga_title or self.api.manga_slug or "Manga"
-            print_groups_table(groups, manga_title=title)
-            return groups
         finally:
             self.api.close()

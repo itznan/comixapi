@@ -4,6 +4,7 @@ Node.js security VM bridge for request signing and payload decryption.
 
 import json
 import subprocess
+import threading
 from pathlib import Path
 
 
@@ -24,6 +25,7 @@ class NodeSignerBridge:
         self.manga_id = manga_id
         self.base_url = (base_url or "https://comix.li").rstrip("/")
         self._msg_id = 0
+        self._lock = threading.Lock()
 
         self.proc = subprocess.Popen(
             ["node", self.script_path],
@@ -35,27 +37,40 @@ class NodeSignerBridge:
             encoding="utf-8"
         )
 
-        res = self._send({
-            "action": "init",
-            "securePath": self.secure_js_path,
-            "cfg": self.cfg_token,
-            "mangaId": self.manga_id,
-            "baseUrl": self.base_url
-        })
-        if not res.get("success"):
-            raise RuntimeError(f"Signer bridge init failed: {res.get('error')}")
+        try:
+            res = self._send({
+                "action": "init",
+                "securePath": self.secure_js_path,
+                "cfg": self.cfg_token,
+                "mangaId": self.manga_id,
+                "baseUrl": self.base_url
+            })
+            if not res.get("success"):
+                raise RuntimeError(f"Signer bridge init failed: {res.get('error')}")
+        except Exception:
+            self.close()
+            raise
 
     def _send(self, payload: dict) -> dict:
-        self._msg_id += 1
-        payload["id"] = self._msg_id
-        line = json.dumps(payload) + "\n"
-        self.proc.stdin.write(line)
-        self.proc.stdin.flush()
-        resp_line = self.proc.stdout.readline()
-        if not resp_line:
-            err = self.proc.stderr.read()
-            raise RuntimeError(f"Signer bridge process exited unexpectedly: {err}")
-        return json.loads(resp_line)
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._lock = lock
+        with lock:
+            self._msg_id += 1
+            req_id = self._msg_id
+            payload["id"] = req_id
+            line = json.dumps(payload) + "\n"
+            self.proc.stdin.write(line)
+            self.proc.stdin.flush()
+            resp_line = self.proc.stdout.readline()
+            if not resp_line:
+                err = self.proc.stderr.read()
+                raise RuntimeError(f"Signer bridge process exited unexpectedly: {err}")
+            resp = json.loads(resp_line)
+            if "id" in resp and resp["id"] is not None and resp["id"] != req_id:
+                raise RuntimeError(f"Signer bridge response ID mismatch: expected {req_id}, got {resp['id']}")
+            return resp
 
     def sign(self, url_path: str, params: dict = None, chapter_id: str = None, manga_id: str = None) -> dict:
         payload = {
@@ -86,8 +101,11 @@ class NodeSignerBridge:
         return res.get("data", {})
 
     def close(self):
+        if self.proc.poll() is not None:
+            return
+        self.proc.terminate()
         try:
-            self.proc.terminate()
             self.proc.wait(timeout=2)
-        except Exception:
-            pass
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(timeout=2)

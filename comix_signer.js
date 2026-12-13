@@ -8,10 +8,11 @@ import readline from 'readline';
 
 let cachedProcessedJs = null;
 let cachedSecurePath = null;
+let cachedSandboxFunc = null;
 
-function getProcessedJs(securePath) {
-  if (cachedProcessedJs && cachedSecurePath === securePath) {
-    return cachedProcessedJs;
+function getSandboxFunc(securePath) {
+  if (cachedSandboxFunc && cachedSecurePath === securePath) {
+    return cachedSandboxFunc;
   }
   let js = fs.readFileSync(securePath, 'utf8');
 
@@ -21,7 +22,7 @@ function getProcessedJs(securePath) {
     'const e = (x) => (x && x.__esModule) ? x : { default: x };'
   );
 
-  // Expose exports both onto __exports and sandbox global scope
+  // Expose exports through the per-request export object only
   js = js.replace(
     /export\s*\{([^}]+)\};?/g,
     (m, g1) => {
@@ -29,7 +30,7 @@ function getProcessedJs(securePath) {
       let code = '';
       for (const p of parts) {
         const [orig, alias] = p.split(/\s+as\s+/);
-        code += `__exports['${alias || orig}'] = ${orig}; __exports['${orig}'] = ${orig}; global['${alias || orig}'] = ${orig}; global['${orig}'] = ${orig}; `;
+        code += `__exports['${alias || orig}'] = ${orig}; __exports['${orig}'] = ${orig}; `;
       }
       return code;
     }
@@ -37,7 +38,11 @@ function getProcessedJs(securePath) {
 
   cachedProcessedJs = js;
   cachedSecurePath = securePath;
-  return js;
+  cachedSandboxFunc = new Function(
+    'window', 'document', 'location', 'navigator', 'fetch', 'self', 'global', '__exports',
+    js
+  );
+  return cachedSandboxFunc;
 }
 
 function createRecursiveProxy(name, overrides = {}) {
@@ -59,7 +64,7 @@ function createRecursiveProxy(name, overrides = {}) {
 }
 
 function createAxiosSandbox(securePath, cfgToken, mangaId, chapterId, urlPath, baseUrl = 'https://comix.li') {
-  const processedJs = getProcessedJs(securePath);
+  const sandboxFunc = getSandboxFunc(securePath);
   const parsedBase = new URL(baseUrl || 'https://comix.li');
   const origin = parsedBase.origin;
 
@@ -160,14 +165,9 @@ function createAxiosSandbox(securePath, cfgToken, mangaId, chapterId, urlPath, b
   mockWindow.global = mockWindow;
 
   const exported = {};
-  const sandboxFunc = new Function(
-    'window', 'document', 'location', 'navigator', 'fetch', 'self', 'global', '__exports',
-    processedJs
-  );
-
   sandboxFunc(mockWindow, windowOverrides.document, mockLocation, mockNavigator, mockFetch, mockWindow, mockWindow, exported);
 
-  const builder = exported.Lu || exported.r || global.Lu || global.r;
+  const builder = exported.Lu || exported.r;
   if (typeof builder !== 'function') {
     throw new Error('Failed to locate Axios interceptor builder in secure bundle');
   }
@@ -200,9 +200,11 @@ let currentBaseUrl = 'https://comix.li';
 
 rl.on('line', async (line) => {
   if (!line.trim()) return;
+  let id;
   try {
     const msg = JSON.parse(line);
-    const { id, action } = msg;
+    id = msg.id;
+    const { action } = msg;
 
     if (action === 'init') {
       currentSecurePath = msg.securePath;
@@ -214,9 +216,9 @@ rl.on('line', async (line) => {
     }
 
     if (action === 'sign') {
-      const { urlPath, params = {}, chapterId, mangaId } = msg;
+      const { urlPath, params = {}, chapterId, mangaId, baseUrl, cfg } = msg;
       const targetMangaId = mangaId || currentMangaId;
-      const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath, currentBaseUrl);
+      const axiosInstance = createAxiosSandbox(currentSecurePath, cfg || currentCfg, targetMangaId, chapterId, urlPath, baseUrl || currentBaseUrl);
       const config = { url: urlPath, params: { ...params }, headers: {} };
       const resConfig = await axiosInstance.requestInterceptor(config);
       console.log(JSON.stringify({ id, success: true, params: resConfig.params }));
@@ -224,10 +226,10 @@ rl.on('line', async (line) => {
     }
 
     if (action === 'decrypt') {
-      const { urlPath, data, headers: msgHeaders, chapterId, mangaId } = msg;
+      const { urlPath, data, headers: msgHeaders, chapterId, mangaId, baseUrl, cfg } = msg;
       if (data && typeof data === 'object' && typeof data.__enc_b64__ === 'string') {
         const targetMangaId = mangaId || currentMangaId;
-        const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath, currentBaseUrl);
+        const axiosInstance = createAxiosSandbox(currentSecurePath, cfg || currentCfg, targetMangaId, chapterId, urlPath, baseUrl || currentBaseUrl);
         const buf = Buffer.from(data.__enc_b64__, 'base64');
         const arrayBuf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
         const headers = data.__headers__ || msgHeaders || { 'x-enc': '1' };
@@ -245,7 +247,7 @@ rl.on('line', async (line) => {
         return;
       }
       const targetMangaId = mangaId || currentMangaId;
-      const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath, currentBaseUrl);
+      const axiosInstance = createAxiosSandbox(currentSecurePath, cfg || currentCfg, targetMangaId, chapterId, urlPath, baseUrl || currentBaseUrl);
       const decrypted = await axiosInstance.responseInterceptor({
         data,
         headers: Object.keys(headers).length ? headers : { 'x-enc': '1' },
@@ -257,6 +259,6 @@ rl.on('line', async (line) => {
 
     console.log(JSON.stringify({ id, success: false, error: 'Unknown action' }));
   } catch (err) {
-    console.log(JSON.stringify({ success: false, error: err.message, stack: err.stack }));
+    console.log(JSON.stringify({ success: false, error: err.message, stack: err.stack, id }));
   }
 });

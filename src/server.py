@@ -9,8 +9,11 @@ from pathlib import Path
 import urllib.parse
 import urllib.request
 import urllib.error
+import socket
+import ipaddress
+import threading
 
-from fastapi import FastAPI, HTTPException, Query, BackgroundTasks, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -29,6 +32,60 @@ except (ImportError, ValueError):
     from src.api import ComixAPI
     from src.downloader import ComixDownloader
     from src.pdf import is_aria2c_available
+
+
+_download_locks_guard = threading.Lock()
+_download_locks: dict[str, threading.Lock] = {}
+
+
+def _get_download_lock(key: str) -> threading.Lock:
+    with _download_locks_guard:
+        lock = _download_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _download_locks[key] = lock
+        return lock
+
+
+def _validate_public_image_url(url: str) -> None:
+    try:
+        parsed = urllib.parse.urlparse(url)
+        hostname = parsed.hostname
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid image URL: {exc}") from exc
+
+    if parsed.scheme not in ("http", "https") or not hostname:
+        raise HTTPException(status_code=400, detail="Invalid image URL. Must begin with http:// or https://")
+
+    host_lower = hostname.lower()
+    if host_lower == "localhost" or host_lower.endswith((".local", ".internal")):
+        raise HTTPException(status_code=400, detail="SSRF blocked: internal hostname is not allowed")
+
+    try:
+        addresses = socket.getaddrinfo(hostname, None)
+    except socket.gaierror as exc:
+        raise HTTPException(status_code=400, detail="Image URL hostname could not be resolved") from exc
+
+    if not addresses:
+        raise HTTPException(status_code=400, detail="Image URL hostname did not resolve to an address")
+
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(address[4][0])
+            ip = getattr(ip, "ipv4_mapped", None) or ip
+        except (IndexError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Image URL resolved to an invalid address") from exc
+        if not ip.is_global:
+            raise HTTPException(
+                status_code=400,
+                detail=f"SSRF blocked: URL resolves to non-public IP address {ip}"
+            )
+
+
+class _ImageProxyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_public_image_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def proxy_image_url(url: Optional[str], base_url: str = BASE_URL) -> Optional[str]:
@@ -178,6 +235,11 @@ def raise_upstream_error(e: Exception, context: str = "") -> None:
     err = e
     while err:
         if isinstance(err, urllib.error.HTTPError):
+            if err.code == 401:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Comix returned 401 Unauthorized."
+                )
             if err.code == 403:
                 raise HTTPException(
                     status_code=403,
@@ -195,6 +257,11 @@ def raise_upstream_error(e: Exception, context: str = "") -> None:
         err = getattr(err, "__cause__", None) or getattr(err, "__context__", None)
 
     err_str = str(e).lower()
+    if "401" in err_str or "unauthorized" in err_str:
+        raise HTTPException(
+            status_code=401,
+            detail="Comix returned 401 Unauthorized."
+        )
     if "403" in err_str or "forbidden" in err_str:
         raise HTTPException(
             status_code=403,
@@ -339,13 +406,15 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         Fetches the image serverside and pipes it directly to your frontend
         with permissive CORS and Cross-Origin-Resource-Policy headers so images
         render cleanly in browser clients.
+
+        Security: validates hostname resolves to a public IP (not loopback/private/link-local),
+        caps body size to 20 MB, and verifies Content-Type starts with image/.
         """
         raw_url = url.strip()
         while raw_url.startswith("/api/image?url="):
             raw_url = urllib.parse.unquote(raw_url[len("/api/image?url="):]).strip()
 
-        if not raw_url.startswith("http://") and not raw_url.startswith("https://"):
-            raise HTTPException(status_code=400, detail="Invalid image URL. Must begin with http:// or https://")
+        _validate_public_image_url(raw_url)
 
         try:
             img_headers = {
@@ -357,9 +426,18 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 img_headers["Referer"] = referer
 
             req = urllib.request.Request(raw_url, headers=img_headers)
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = resp.read()
-                content_type = resp.headers.get("Content-Type", "image/jpeg")
+            opener = urllib.request.build_opener(_ImageProxyRedirectHandler())
+            with opener.open(req, timeout=15) as resp:
+                content_type = resp.headers.get("Content-Type", "")
+                if not content_type.split(";", 1)[0].strip().lower().startswith("image/"):
+                    raise HTTPException(status_code=400, detail="Response is not an image")
+
+                # Cap body size to 20 MB to prevent memory exhaustion
+                max_size = 20 * 1024 * 1024
+                data = resp.read(max_size + 1)
+                if len(data) > max_size:
+                    raise HTTPException(status_code=413, detail="Image response exceeds 20 MB limit")
+
                 return Response(
                     content=data,
                     media_type=content_type,
@@ -371,6 +449,8 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 )
         except urllib.error.HTTPError as he:
             raise HTTPException(status_code=he.code if he.code in (403, 404) else 502, detail=f"CDN image error: {str(he)}")
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Failed to proxy image: {str(e)}")
 
@@ -387,7 +467,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         nsfw: Optional[bool] = Query(None, description="Set to false to filter out mature/NSFW content")
     ):
         """Fetches the 'Most Recent Popular' and 'Latest Updates' from the homepage."""
-        api = ComixAPI("")
+        api = ComixAPI("", shared=True)
         is_sfw = sfw or (nsfw is False)
         try:
             raw_popular = api.get_top_titles(type_filter="trending", days=1, limit=15)
@@ -405,7 +485,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 "latest": latest
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to fetch home manga: {str(e)}")
+            raise_upstream_error(e, context="Home feed")
         finally:
             api.close()
 
@@ -433,7 +513,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         limit: int = Query(20, ge=1, le=50, description="Items per page")
     ):
         """Searches for mangas based on a keyword with advanced type, genre, demographic, and rating filters."""
-        api = ComixAPI("")
+        api = ComixAPI("", shared=True)
         is_sfw = sfw or (nsfw is False)
         try:
             resolved_types = list(types) if types else []
@@ -482,7 +562,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 }
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Manga search failed: {str(e)}")
+            raise_upstream_error(e, context="Manga search")
         finally:
             api.close()
 
@@ -504,7 +584,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         demographics: Optional[str] = Query(None, description="Demographic filter")
     ):
         """Browse manga sorted by newest by default. Supports sfw/nsfw and custom sort filters."""
-        api = ComixAPI("")
+        api = ComixAPI("", shared=True)
         is_sfw = sfw or (nsfw is False)
         try:
             resolved_types = list(types) if types else []
@@ -537,7 +617,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 }
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Browse failed: {str(e)}")
+            raise_upstream_error(e, context="Browse")
         finally:
             api.close()
 
@@ -563,7 +643,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         limit: int = Query(20, ge=1, le=50, description="Items per page")
     ):
         """Filter manga requiring specific criteria (e.g. genres). Supports sfw filter."""
-        api = ComixAPI("")
+        api = ComixAPI("", shared=True)
         is_sfw = sfw or (nsfw is False)
         try:
             resolved_genres = []
@@ -608,7 +688,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 }
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Filter failed: {str(e)}")
+            raise_upstream_error(e, context="Filter")
         finally:
             api.close()
 
@@ -626,7 +706,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         if not cid:
             raise HTTPException(status_code=400, detail="Missing required 'chapterId' query parameter.")
 
-        api = ComixAPI("")
+        api = ComixAPI("", shared=True)
         try:
             api.bootstrap()
             chapter_data = api.get_chapter_images(cid)
@@ -636,7 +716,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                     img["url"] = proxy_image_url(raw_url, base_url=api.base_url)
             return chapter_data
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to fetch chapter images: {str(e)}")
+            raise_upstream_error(e, context=f"Chapter '{cid}'")
         finally:
             api.close()
 
@@ -656,7 +736,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_manga_collection_details(id: str):
         """Proxies public user-created collections from Comix and returns structured collection metadata and mapped manga items."""
-        api = ComixAPI("", base_url=resolve_mirror_base(id))
+        api = ComixAPI("", base_url=resolve_mirror_base(id), shared=True)
         try:
             collection_meta = api.get_collection(id)
             if not collection_meta:
@@ -711,7 +791,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         except HTTPException:
             raise
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to fetch collection: {str(e)}")
+            raise_upstream_error(e, context=f"Collection '{id}'")
         finally:
             api.close()
 
@@ -820,9 +900,18 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         """Fetch chapters for a comic title with quality deduplication, language and scanlation filters."""
         api = ComixAPI(slug_or_id)
         try:
-            api.bootstrap()
-            if range == "all" and group is None and lang == "en":
-                paginated = api.fetch_chapters_page(page=page, limit=limit, scanlation_group_id=scanlation_group_id)
+            if range == "all" and group is None:
+                paginated = api.fetch_chapters_page(
+                    page=page,
+                    limit=limit,
+                    scanlation_group_id=scanlation_group_id,
+                    lang=lang
+                )
+                if lang and any(ch.get("language") is not None for ch in paginated["chapters"]):
+                    paginated["chapters"] = [
+                        chapter for chapter in paginated["chapters"]
+                        if chapter.get("language") == lang
+                    ]
                 return {
                     "title": api.manga_title,
                     "total_available": paginated["pagination"]["total"],
@@ -836,17 +925,16 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 lang=lang,
                 preferred_group=group
             )
-            try:
-                downloader.api.bootstrap()
-                raw_chapters = downloader.api.fetch_all_chapters()
-                chapters = downloader.filter_and_deduplicate(raw_chapters, chapter_range_spec=range)
-                return {
-                    "title": downloader.api.manga_title,
-                    "total_available": len(chapters),
-                    "chapters": chapters
-                }
-            finally:
-                downloader.api.close()
+            downloader.api = api
+            raw_chapters = api.fetch_all_chapters()
+            chapters = downloader.filter_and_deduplicate(raw_chapters, chapter_range_spec=range)
+            if lang and any(ch.get("language") is not None for ch in chapters):
+                chapters = [chapter for chapter in chapters if chapter.get("language") == lang]
+            return {
+                "title": api.manga_title,
+                "total_available": len(chapters),
+                "chapters": chapters
+            }
         except Exception as e:
             raise_upstream_error(e, context=f"Chapters for '{slug_or_id}'")
         finally:
@@ -927,7 +1015,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         limit: int = Query(10, ge=1, le=50, description="Maximum number of titles to return")
     ):
         """Search titles by keyword and apply rich genre, demographic, and ranking filters."""
-        api = ComixAPI("")
+        api = ComixAPI("", shared=True)
         raw_genres = genres or genre
         raw_demos = demographics or demographic
         genre_list = [g.strip() for g in raw_genres.split(",")] if raw_genres else None
@@ -947,7 +1035,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 "items": results
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
+            raise_upstream_error(e, context="Search")
         finally:
             api.close()
 
@@ -963,7 +1051,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         limit: int = Query(10, ge=1, le=50, description="Maximum titles to return")
     ):
         """Retrieve real-time trending comics or most followed titles over a daily, weekly, or monthly window."""
-        api = ComixAPI("")
+        api = ComixAPI("", shared=True)
         active_type = type or trend_type
         try:
             results = api.get_top_titles(type_filter=active_type, days=days, limit=limit)
@@ -974,7 +1062,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 "items": results
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to fetch trending titles: {str(e)}")
+            raise_upstream_error(e, context="Trending titles")
         finally:
             api.close()
 
@@ -985,7 +1073,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_collection(collection_id: str):
         """Retrieve all comics inside a curated reading list or user collection."""
-        api = ComixAPI("", base_url=resolve_mirror_base(collection_id))
+        api = ComixAPI("", base_url=resolve_mirror_base(collection_id), shared=True)
         try:
             items = api.get_collection_items(collection_id)
             if not items:
@@ -998,7 +1086,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         except HTTPException:
             raise
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to fetch collection: {str(e)}")
+            raise_upstream_error(e, context=f"Collection '{collection_id}'")
         finally:
             api.close()
 
@@ -1034,7 +1122,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 "items": following
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to fetch following titles: {str(e)}")
+            raise_upstream_error(e, context="Following titles")
         finally:
             api.close()
 
@@ -1071,7 +1159,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 "items": history
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to fetch user history: {str(e)}")
+            raise_upstream_error(e, context="User history")
         finally:
             api.close()
 
@@ -1112,7 +1200,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 media_type = "text/plain; charset=utf-8"
             return Response(content=data, media_type=media_type)
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Export failed: {str(e)}")
+            raise_upstream_error(e, context="Export bookmarks")
         finally:
             api.close()
 
@@ -1125,8 +1213,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         summary="Download Single Chapter (CBZ, PDF, EPUB)"
     )
     def download_chapter_endpoint(
-        req: DownloadChapterRequest,
-        background_tasks: BackgroundTasks
+        req: DownloadChapterRequest
     ):
         """Trigger single chapter download and conversion to CBZ archive, PDF, or EPUB."""
         output_dir = Path("./downloads")
@@ -1159,8 +1246,9 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
             from .utils import sanitize_filename
             slug_or_title = downloader.api.manga_title or downloader.api.manga_slug or "manga"
             target_folder = output_dir / sanitize_filename(slug_or_title)
-            target_folder.mkdir(parents=True, exist_ok=True)
-            saved_file = downloader.download_chapter(matching[0], target_folder)
+            with _get_download_lock(f"chapter:{target_folder}:{req.chapter_number}:{req.format}"):
+                target_folder.mkdir(parents=True, exist_ok=True)
+                saved_file = downloader.download_chapter(matching[0], target_folder)
 
             if not saved_file or not saved_file.exists():
                 raise HTTPException(status_code=500, detail="Failed to compile chapter document.")
@@ -1174,10 +1262,8 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 "file_path": str(saved_file.resolve()),
                 "file_size_kb": saved_file.stat().st_size // 1024
             }
-        except HTTPException:
-            raise
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Download failed: {str(e)}")
+            raise_upstream_error(e, context=f"Download '{req.manga}'")
         finally:
             downloader.api.close()
 
@@ -1187,8 +1273,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         summary="Download Multiple Chapters or Full Series (CBZ, PDF, EPUB)"
     )
     def download_series_endpoint(
-        req: DownloadSeriesRequest,
-        background_tasks: BackgroundTasks
+        req: DownloadSeriesRequest
     ):
         """Trigger multi-chapter or series download and optional volume merge into CBZ, PDF, or EPUB."""
         output_dir = Path("./downloads")
@@ -1209,13 +1294,13 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
             from .utils import sanitize_filename
             slug_or_title = downloader.api.manga_title or downloader.api.manga_slug or "manga"
             target_folder = output_dir / sanitize_filename(slug_or_title)
-            target_folder.mkdir(parents=True, exist_ok=True)
-
-            downloaded_files = []
-            for ch in chapters:
-                saved = downloader.download_chapter(ch, target_folder)
-                if saved and saved.exists():
-                    downloaded_files.append(saved)
+            with _get_download_lock(f"series:{target_folder}:{req.format}"):
+                target_folder.mkdir(parents=True, exist_ok=True)
+                downloaded_files = []
+                for ch in chapters:
+                    saved = downloader.download_chapter(ch, target_folder)
+                    if saved and saved.exists():
+                        downloaded_files.append(saved)
 
             if not downloaded_files:
                 raise HTTPException(status_code=500, detail="Failed to compile series chapters.")
@@ -1229,10 +1314,8 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 "folder_path": str(target_folder.resolve()),
                 "files": [f.name for f in downloaded_files]
             }
-        except HTTPException:
-            raise
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Series download failed: {str(e)}")
+            raise_upstream_error(e, context=f"Download '{req.manga}'")
         finally:
             downloader.api.close()
 

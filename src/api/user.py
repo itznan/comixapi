@@ -225,6 +225,18 @@ class UserMixin:
 
         return output.getvalue()
 
+    def _fetch_bookmark_export(self, format_name: str):
+        url_path = "/user/list-backup/export"
+        signed = self.bridge.sign(url_path, params={"format": format_name})
+        qs = urllib.parse.urlencode(signed, doseq=True)
+        full_url = f"{self.api_base}{url_path}?{qs}"
+        raw = self._http_get(
+            full_url,
+            is_json=False,
+            extra_headers={"Referer": f"{self.base_url}/user/list-backup"}
+        )
+        return url_path, raw
+
     def export_user_bookmarks(self, format_type: str = "mal") -> str:
         """Export user bookmarks/reading list to MAL, AniList, CSV, or JSON format."""
         if not self.bridge:
@@ -234,12 +246,8 @@ class UserMixin:
 
         # 1. MyAnimeList XML export
         if fmt in ("mal", "myanimelist"):
-            url_path = "/user/list-backup/export"
             try:
-                signed = self.bridge.sign(url_path, params={"format": "mal"})
-                qs = urllib.parse.urlencode(signed, doseq=True)
-                full_url = f"{self.api_base}{url_path}?{qs}"
-                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{self.base_url}/user/list-backup"})
+                url_path, raw = self._fetch_bookmark_export("mal")
                 if raw and isinstance(raw, str) and ("<myanimelist>" in raw or "<manga>" in raw):
                     return raw
                 # Check if wrapped in JSON
@@ -266,12 +274,8 @@ class UserMixin:
 
         # 2. CSV export
         if fmt == "csv":
-            url_path = "/user/list-backup/export"
             try:
-                signed = self.bridge.sign(url_path, params={"format": "csv"})
-                qs = urllib.parse.urlencode(signed, doseq=True)
-                full_url = f"{self.api_base}{url_path}?{qs}"
-                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{self.base_url}/user/list-backup"})
+                _, raw = self._fetch_bookmark_export("csv")
                 if raw and isinstance(raw, str) and not raw.strip().startswith("<") and "," in raw:
                     return raw
             except Exception:
@@ -282,12 +286,8 @@ class UserMixin:
 
         # 3. Plain text TXT export
         if fmt == "txt":
-            url_path = "/user/list-backup/export"
             try:
-                signed = self.bridge.sign(url_path, params={"format": "txt"})
-                qs = urllib.parse.urlencode(signed, doseq=True)
-                full_url = f"{self.api_base}{url_path}?{qs}"
-                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{self.base_url}/user/list-backup"})
+                _, raw = self._fetch_bookmark_export("txt")
                 if raw and isinstance(raw, str) and not raw.strip().startswith("<") and len(raw) > 5:
                     return raw
             except Exception:
@@ -342,12 +342,8 @@ class UserMixin:
 
         # 5. Full JSON list backup
         if fmt in ("json", "backup"):
-            url_path = "/user/list-backup/export"
             try:
-                signed = self.bridge.sign(url_path, params={"format": "json"})
-                qs = urllib.parse.urlencode(signed, doseq=True)
-                full_url = f"{self.api_base}{url_path}?{qs}"
-                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{self.base_url}/user/list-backup"})
+                url_path, raw = self._fetch_bookmark_export("json")
                 parsed = json.loads(raw)
                 try:
                     decrypted = self.bridge.decrypt(url_path, parsed)

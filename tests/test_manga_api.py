@@ -4,9 +4,13 @@ Unit and integration tests for Comix Manga API endpoints, Image Proxy, and SFW f
 
 from unittest.mock import MagicMock, patch
 from io import BytesIO
+import socket
+from urllib.request import Request
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from src.server import app
+from src.server import _ImageProxyRedirectHandler, app
 from src.api.client import ComixAPI
 
 
@@ -25,7 +29,10 @@ def test_image_proxy_success():
     mock_resp.__enter__.return_value = mock_resp
     mock_resp.__exit__.return_value = None
 
-    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+    mock_opener = MagicMock()
+    mock_opener.open.return_value = mock_resp
+    with patch("src.server.socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]), \
+         patch("urllib.request.build_opener", return_value=mock_opener):
         for domain in ("comix.li", "comix.st", "comix.ws"):
             resp = client.get(f"/api/image?url=https://{domain}/images/covers/test.jpg")
             assert resp.status_code == 200
@@ -33,12 +40,13 @@ def test_image_proxy_success():
             assert resp.headers["content-type"] == "image/jpeg"
             assert resp.headers["access-control-allow-origin"] == "*"
             assert resp.headers["cross-origin-resource-policy"] == "cross-origin"
-            assert mock_open.call_args[0][0].headers.get("Referer") == f"https://{domain}"
+            assert mock_opener.open.call_args[0][0].headers.get("Referer") == f"https://{domain}"
 
-    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+    with patch("src.server.socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]), \
+         patch("urllib.request.build_opener", return_value=mock_opener):
         resp_cdn = client.get("/api/image?url=https://cdn.example.site/page1.webp")
         assert resp_cdn.status_code == 200
-        assert "Referer" not in mock_open.call_args[0][0].headers
+        assert "Referer" not in mock_opener.open.call_args[0][0].headers
 
 
 def test_image_proxy_invalid_url():
@@ -46,6 +54,73 @@ def test_image_proxy_invalid_url():
     resp = client.get("/api/image?url=file:///etc/passwd")
     assert resp.status_code == 400
     assert "Invalid image URL" in resp.json()["detail"]
+
+
+def test_image_proxy_blocks_private_and_unresolved_hosts():
+    private_address = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+    with patch("src.server.socket.getaddrinfo", return_value=private_address):
+        private_response = client.get("/api/image?url=http://localhost/image.jpg")
+    assert private_response.status_code == 400
+    assert "SSRF blocked" in private_response.json()["detail"]
+
+    with patch("src.server.socket.getaddrinfo", side_effect=socket.gaierror):
+        unresolved_response = client.get("/api/image?url=https://unresolvable.example/image.jpg")
+    assert unresolved_response.status_code == 400
+
+
+def test_image_proxy_redirect_handler_blocks_private_host():
+    handler = _ImageProxyRedirectHandler()
+    request = Request("https://cdn.example.site/page.jpg")
+    private_address = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+
+    with patch("src.server.socket.getaddrinfo", return_value=private_address):
+        with pytest.raises(HTTPException, match="SSRF blocked"):
+            handler.redirect_request(request, MagicMock(), 302, "Found", {}, "http://127.0.0.1/admin")
+
+
+def test_image_proxy_rejects_non_image_content_type():
+    mock_resp = MagicMock()
+    mock_resp.headers = {"Content-Type": "text/html"}
+    mock_resp.__enter__.return_value = mock_resp
+    mock_resp.__exit__.return_value = None
+    mock_opener = MagicMock()
+    mock_opener.open.return_value = mock_resp
+
+    with patch("src.server.socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]), \
+         patch("urllib.request.build_opener", return_value=mock_opener):
+        response = client.get("/api/image?url=https://cdn.example.site/page.jpg")
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Response is not an image"
+
+
+def test_image_proxy_limits_response_size():
+    mock_resp = MagicMock()
+    mock_resp.headers = {"Content-Type": "image/jpeg"}
+    mock_resp.read.side_effect = lambda size: b"x" * size
+    mock_resp.__enter__.return_value = mock_resp
+    mock_resp.__exit__.return_value = None
+    mock_opener = MagicMock()
+    mock_opener.open.return_value = mock_resp
+
+    with patch("src.server.socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]), \
+         patch("urllib.request.build_opener", return_value=mock_opener):
+        response = client.get("/api/image?url=https://cdn.example.site/page.jpg")
+    assert response.status_code == 413
+
+
+def test_image_proxy_blocks_ipv4_mapped_ipv6_and_localhost():
+    with patch("src.server.socket.getaddrinfo", return_value=[(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::ffff:127.0.0.1", 0, 0, 0))]):
+        resp = client.get("/api/image?url=https://mapped.example/page.jpg")
+    assert resp.status_code == 400
+    assert "SSRF blocked" in resp.json()["detail"]
+
+
+def test_user_routes_propagate_upstream_401_and_403():
+    import urllib.error
+    err_401 = urllib.error.HTTPError("https://comix.li/api/v1/user/history", 401, "Unauthorized", {}, None)
+    with patch.object(ComixAPI, "get_user_history", side_effect=err_401):
+        resp = client.get("/api/user/history")
+    assert resp.status_code == 401
 
 
 # -------------------------------------------------------------
@@ -221,6 +296,7 @@ def test_paginated_chapters():
                 "id": "ch1",
                 "number": 1,
                 "title": "Chapter 1",
+                "language": "en",
                 "scanlation_group": {"scanlation_group_id": 42, "name": "Reaper"}
             }
         ],
@@ -235,6 +311,61 @@ def test_paginated_chapters():
         assert "pagination" in data
         assert data["chapters"][0]["number"] == 1
         assert data["chapters"][0]["scanlation_group"]["name"] == "Reaper"
+
+
+def test_paginated_chapters_honors_default_language():
+    mock_page_data = {
+        "chapters": [
+            {"id": "en1", "number": 1, "language": "en"},
+            {"id": "es1", "number": 1, "language": "es"}
+        ],
+        "pagination": {"current_page": 1, "last_page": 1, "total": 2, "limit": 30}
+    }
+
+    def fetch_page(api, **kwargs):
+        api.bootstrap()
+        return mock_page_data
+
+    with patch.object(ComixAPI, "bootstrap") as bootstrap, \
+         patch.object(ComixAPI, "fetch_chapters_page", autospec=True, side_effect=fetch_page) as fetch:
+        response = client.get("/api/manga/test-slug/chapters")
+
+    assert response.status_code == 200
+    assert [chapter["id"] for chapter in response.json()["chapters"]] == ["en1"]
+    fetch.assert_called_once_with(
+        fetch.call_args.args[0],
+        page=1,
+        limit=30,
+        scanlation_group_id=None,
+        lang="en"
+    )
+    bootstrap.assert_called_once()
+
+
+def test_filtered_chapters_reuse_single_api_client():
+    api_instance = MagicMock()
+    api_instance.manga_title = "Test Manga"
+    raw_chapters = [
+        {"id": "en1", "number": 1, "language": "en"},
+        {"id": "es1", "number": 1, "language": "es"}
+    ]
+
+    def fetch_all():
+        api_instance.bootstrap()
+        return raw_chapters
+
+    api_instance.fetch_all_chapters.side_effect = fetch_all
+    downloader = MagicMock()
+    downloader.filter_and_deduplicate.return_value = raw_chapters
+
+    with patch("src.server.ComixAPI", return_value=api_instance), \
+         patch("src.server.ComixDownloader", return_value=downloader):
+        response = client.get("/api/manga/test-slug/chapters?range=1-2")
+
+    assert response.status_code == 200
+    assert [chapter["id"] for chapter in response.json()["chapters"]] == ["en1"]
+    assert downloader.api is api_instance
+    api_instance.bootstrap.assert_called_once()
 
 
 # -------------------------------------------------------------

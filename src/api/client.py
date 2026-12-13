@@ -6,6 +6,8 @@ import base64
 import os
 import re
 import json
+import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlparse, urljoin
@@ -85,11 +87,17 @@ def _resolve_cookie_header(cookies=None, base_url: str = BASE_URL) -> str | None
 class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
     """Client for fetching and decrypting Comix (comix.li) metadata and chapters."""
 
-    def __init__(self, raw_url_or_slug: str = "", cookies=None, base_url: str = None):
+    _shared_lock = threading.Lock()
+    _shared_sessions: dict[str, dict] = {}
+    _shared_ttl_seconds = 600
+
+    def __init__(self, raw_url_or_slug: str = "", cookies=None, base_url: str = None, shared: bool = False):
         self.raw_url_or_slug = raw_url_or_slug.strip() if raw_url_or_slug else ""
         self.base_url = _detect_base_url(self.raw_url_or_slug, base_url)
         self.api_base = f"{self.base_url}/api/v1"
         self.cookie_header = _resolve_cookie_header(cookies, base_url=self.base_url)
+        self._shared = shared
+        self._owns_bridge = True
         self.manga_hid = None
         self.manga_slug = None
         self.manga_title = None
@@ -222,6 +230,20 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
         if self.bridge:
             return
 
+        if self._shared and not self.raw_url_or_slug and not self.cookie_header:
+            with self._shared_lock:
+                cached = self._shared_sessions.get(self.base_url)
+                if cached and (time.monotonic() - cached["ts"] < self._shared_ttl_seconds):
+                    bridge = cached["bridge"]
+                    if bridge.proc.poll() is None:
+                        self.cfg_token = cached["cfg_token"]
+                        self.secure_js_path = cached["secure_js_path"]
+                        self.bridge = bridge
+                        self._owns_bridge = False
+                        return
+                    bridge.close()
+                    self._shared_sessions.pop(self.base_url, None)
+
         if self.raw_url_or_slug:
             title_url = self.parse_comic_url()
             print(f"[*] Accessing manga page: {title_url}")
@@ -282,16 +304,25 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
         if not sec_match:
             raise RuntimeError("Could not find secure-*.js reference in main JS bundle.")
 
-        sec_filename = sec_match.group(1).lstrip("./")
+        # Extract just the filename to prevent path traversal outside cache directory
+        sec_filename = Path(sec_match.group(1)).name
+        # Additional safety: verify resolved path stays within cache directory
+        resolved_path = (self.cache_dir / sec_filename).resolve()
+        if resolved_path.parent != self.cache_dir.resolve() or not sec_filename.endswith(".js"):
+            raise RuntimeError("Secure JS path escapes cache directory")
         dist_base = main_js_url.rsplit("/", 1)[0]
         secure_js_url = f"{dist_base}/{sec_filename}"
 
-        cached_sec_file = self.cache_dir / sec_filename
-        if not cached_sec_file.exists():
+        if not resolved_path.exists():
             print(f"[*] Downloading security module: {sec_filename}")
             sec_content = self._http_get(secure_js_url)
-            cached_sec_file.write_text(sec_content, encoding="utf-8")
-        self.secure_js_path = str(cached_sec_file)
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=self.cache_dir, prefix=f".{sec_filename}.", delete=False
+            ) as tmp:
+                tmp.write(sec_content)
+                tmp_path = Path(tmp.name)
+            os.replace(tmp_path, resolved_path)
+        self.secure_js_path = str(resolved_path)
 
         # 4. Initialize Node Signer Bridge
         possible_roots = [
@@ -310,19 +341,42 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
         if not signer_script:
             raise FileNotFoundError("Signer bridge script 'comix_signer.js' not found in project.")
 
-        self.bridge = NodeSignerBridge(
+        bridge = NodeSignerBridge(
             script_path=str(signer_script),
             secure_js_path=self.secure_js_path,
             cfg_token=self.cfg_token,
             manga_id=self.manga_hid or "",
             base_url=self.base_url
         )
+        if self._shared and not self.raw_url_or_slug and not self.cookie_header:
+            with self._shared_lock:
+                prev = self._shared_sessions.get(self.base_url)
+                if prev and prev["bridge"].proc.poll() is None and (time.monotonic() - prev["ts"] < self._shared_ttl_seconds):
+                    bridge.close()
+                    self.cfg_token = prev["cfg_token"]
+                    self.secure_js_path = prev["secure_js_path"]
+                    self.bridge = prev["bridge"]
+                else:
+                    if prev:
+                        prev["bridge"].close()
+                    self._shared_sessions[self.base_url] = {
+                        "cfg_token": self.cfg_token,
+                        "secure_js_path": self.secure_js_path,
+                        "bridge": bridge,
+                        "ts": time.monotonic(),
+                    }
+                    self.bridge = bridge
+                self._owns_bridge = False
+        else:
+            self.bridge = bridge
+            self._owns_bridge = True
 
     def close(self):
         """Release bridge process and resources."""
         if self.bridge:
-            try:
-                self.bridge.close()
-            except Exception:
-                pass
+            if getattr(self, "_owns_bridge", True):
+                try:
+                    self.bridge.close()
+                except Exception:
+                    pass
             self.bridge = None

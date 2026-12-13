@@ -3,9 +3,11 @@ Unit tests for CBZ and EPUB export formats and compilation.
 """
 
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from PIL import Image
+import pytest
 
 from src.pdf import build_cbz_from_urls, merge_cbz_files, build_epub_from_urls
 from src.downloader.core import ComixDownloader
@@ -109,8 +111,8 @@ def test_build_epub_from_urls(tmp_path):
         success = build_epub_from_urls(
             img_urls=fake_urls,
             epub_path=epub_out,
-            title="EPUB Comic Test",
-            author="Author Name"
+            title="Dungeons & <Artifacts>",
+            author="A & B <Writer>"
         )
         assert success is True
         assert epub_out.exists()
@@ -123,6 +125,27 @@ def test_build_epub_from_urls(tmp_path):
             assert "OEBPS/toc.xhtml" in names
             assert "OEBPS/images/page_0000.jpg" in names
             assert zf.read("mimetype") == b"application/epub+zip"
+            opf_root = ET.fromstring(zf.read("OEBPS/content.opf"))
+            toc_root = ET.fromstring(zf.read("OEBPS/toc.xhtml"))
+            assert opf_root.find(".//{http://purl.org/dc/elements/1.1/}title").text == "Dungeons & <Artifacts>"
+            assert opf_root.find(".//{http://purl.org/dc/elements/1.1/}creator").text == "A & B <Writer>"
+            assert toc_root.find(".//{http://www.w3.org/1999/xhtml}h1").text == "Dungeons & <Artifacts>"
+
+
+def test_build_cbz_refuses_incomplete_download(tmp_path):
+    cbz_out = tmp_path / "incomplete.cbz"
+    def failed_download(_url, save_path):
+        save_path.write_bytes(b"partial")
+        return False
+
+    with patch("src.pdf.download_single_image", side_effect=failed_download):
+        with pytest.raises(RuntimeError, match="refusing to compile an incomplete file"):
+            build_cbz_from_urls(
+                img_urls=["https://example.com/page.jpg"],
+                cbz_path=cbz_out,
+                use_aria2=False
+            )
+    assert not cbz_out.exists()
 
 
 def test_downloader_cbz_integration(tmp_path):

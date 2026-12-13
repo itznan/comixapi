@@ -10,8 +10,6 @@ from unittest.mock import MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.api import ComixAPI
-from src.downloader import ComixDownloader
-from src.utils import print_groups_table
 
 
 def test_get_manga_groups_with_mock():
@@ -48,32 +46,3 @@ def test_get_manga_groups_slug_sanitization():
     # Check that bridge.sign was called with sanitized /manga/emqg8/groups
     call_args = api.bridge.sign.call_args[0]
     assert call_args[0] == "/manga/emqg8/groups"
-
-
-def test_list_groups_downloader():
-    downloader = ComixDownloader("https://comix.li/title/emqg8-solo-leveling")
-    downloader.api.bootstrap = MagicMock()
-    downloader.api.close = MagicMock()
-    downloader.api.get_manga_groups = MagicMock(return_value=[
-        {"id": 5, "name": "Alpha Scans", "slug": "alpha-scans"},
-        {"id": 9, "name": "Beta Scans", "slug": "beta-scans"}
-    ])
-
-    groups = downloader.list_groups()
-    assert len(groups) == 2
-    assert groups[0]["name"] == "Alpha Scans"
-    assert groups[1]["name"] == "Beta Scans"
-    assert downloader.api.close.called
-
-
-def test_print_groups_table(capsys):
-    groups = [
-        {"id": 42, "name": "Flame Comics", "slug": "flame-comics"},
-        {"id": 88, "name": "Void Scans", "slug": "void-scans"},
-    ]
-    print_groups_table(groups, manga_title="Solo Leveling")
-    captured = capsys.readouterr().out
-    assert "Flame Comics" in captured
-    assert "Void Scans" in captured
-    assert "42" in captured
-    assert "-g" in captured

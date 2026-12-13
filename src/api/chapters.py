@@ -72,23 +72,14 @@ class ChapterMixin:
         print(f"[*] Found {len(all_chapters)} chapter releases across all scanlators/languages.")
         return all_chapters
 
-    def fetch_chapter_pages(self, chapter: dict) -> list:
-        """Fetch and decrypt images for a specific chapter."""
+    def _fetch_chapter_pages_payload(self, ch_id: str, referer: str) -> dict:
         if not self.bridge:
             self.bootstrap()
-
-        ch_id = str(chapter.get("id") or chapter.get("hid") or "").strip()
-        if not ch_id:
-            return []
 
         url_path = f"/chapters/{ch_id}"
         signed_params = self.bridge.sign(url_path, chapter_id=ch_id)
         qs = urllib.parse.urlencode(signed_params, doseq=True)
         full_url = f"{self.api_base}{url_path}?{qs}"
-
-        ch_url = chapter.get("url", "")
-        referer = f"{self.base_url}{ch_url}" if ch_url else (f"{self.base_url}/title/{self.manga_slug}" if self.manga_slug else f"{self.base_url}/chapter/{ch_id}")
-
         encrypted = self._http_get(full_url, is_json=True, extra_headers={"Referer": referer})
         decrypted = self.bridge.decrypt(url_path, encrypted, chapter_id=ch_id)
 
@@ -101,7 +92,17 @@ class ChapterMixin:
                     pages_obj = res.get("pages")
             if not isinstance(pages_obj, dict):
                 pages_obj = {}
+        return pages_obj
 
+    def fetch_chapter_pages(self, chapter: dict) -> list:
+        """Fetch and decrypt images for a specific chapter."""
+        ch_id = str(chapter.get("id") or chapter.get("hid") or "").strip()
+        if not ch_id:
+            return []
+
+        ch_url = chapter.get("url", "")
+        referer = f"{self.base_url}{ch_url}" if ch_url else (f"{self.base_url}/title/{self.manga_slug}" if self.manga_slug else f"{self.base_url}/chapter/{ch_id}")
+        pages_obj = self._fetch_chapter_pages_payload(ch_id, referer)
         base_url = pages_obj.get("baseUrl", "")
         items = pages_obj.get("items", [])
         if not isinstance(items, list):
@@ -123,28 +124,8 @@ class ChapterMixin:
     def get_chapter_images(self, chapter_id: str) -> dict:
         """Fetch and decrypt images with dimension metadata for a specific chapter ID."""
         ch_id = str(chapter_id).strip()
-        if not self.bridge:
-            self.bootstrap()
-
-        url_path = f"/chapters/{ch_id}"
-        signed_params = self.bridge.sign(url_path, chapter_id=ch_id)
-        qs = urllib.parse.urlencode(signed_params, doseq=True)
-        full_url = f"{self.api_base}{url_path}?{qs}"
         referer = f"{self.base_url}/chapter/{ch_id}"
-
-        encrypted = self._http_get(full_url, is_json=True, extra_headers={"Referer": referer})
-        decrypted = self.bridge.decrypt(url_path, encrypted, chapter_id=ch_id)
-
-        pages_obj = {}
-        if isinstance(decrypted, dict):
-            pages_obj = decrypted.get("pages")
-            if not isinstance(pages_obj, dict):
-                res = decrypted.get("result") or decrypted.get("data") or decrypted.get("chapter")
-                if isinstance(res, dict):
-                    pages_obj = res.get("pages")
-            if not isinstance(pages_obj, dict):
-                pages_obj = {}
-
+        pages_obj = self._fetch_chapter_pages_payload(ch_id, referer)
         base_url = pages_obj.get("baseUrl", "")
         items = pages_obj.get("items", [])
         if not isinstance(items, list):
@@ -173,7 +154,13 @@ class ChapterMixin:
             "images": images
         }
 
-    def fetch_chapters_page(self, page: int = 1, limit: int = 30, scanlation_group_id: int = None) -> dict:
+    def fetch_chapters_page(
+        self,
+        page: int = 1,
+        limit: int = 30,
+        scanlation_group_id: int = None,
+        lang: str = "en"
+    ) -> dict:
         """Fetch a single page of chapters with pagination and optional scanlation group filter."""
         if not self.bridge:
             self.bootstrap()
@@ -182,7 +169,7 @@ class ChapterMixin:
             raise ValueError("Manga HID or URL must be set to fetch chapters.")
 
         url_path = f"/manga/{self.manga_hid}/chapters"
-        params = {"page": page, "limit": limit}
+        params = {"page": page, "limit": limit, "lang": lang}
         if scanlation_group_id is not None:
             params["group_id"] = scanlation_group_id
 

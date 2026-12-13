@@ -4,13 +4,12 @@ Unit tests for Trending & "Top" Discovery (/manga/top) endpoint and workflows.
 
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 # Add project root to sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.api import ComixAPI
-from src.downloader import ComixDownloader
 
 
 def test_get_top_titles_trending():
@@ -60,40 +59,3 @@ def test_get_top_titles_alias_normalization():
     api.get_top_titles(type_filter="bookmarks", days=1, limit=5)
     call_args = api.bridge.sign.call_args[1]
     assert call_args["params"]["type"] == "follows"
-
-
-def test_trending_non_interactive():
-    mock_results = [
-        {"id": 1, "hid": "t1", "title": "Top One", "latestChapter": 10},
-        {"id": 2, "hid": "t2", "title": "Top Two", "latestChapter": 20},
-    ]
-    with patch.object(ComixAPI, "get_top_titles", return_value=mock_results), \
-         patch.object(ComixAPI, "close"):
-
-        res = ComixDownloader.trending(
-            trend_type="trending",
-            days=1,
-            limit=10,
-            interactive=False
-        )
-        assert res == mock_results
-
-
-def test_trending_auto_download():
-    mock_results = [
-        {"id": 101, "hid": "auto1", "title": "Auto One", "latestChapter": 5},
-    ]
-
-    with patch.object(ComixAPI, "get_top_titles", return_value=mock_results), \
-         patch.object(ComixAPI, "close"), \
-         patch.object(ComixDownloader, "run") as mock_run:
-
-        res = ComixDownloader.trending(
-            trend_type="trending",
-            days=7,
-            limit=5,
-            auto_download=True
-        )
-
-        assert res == mock_results
-        assert mock_run.called
