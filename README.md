@@ -97,6 +97,8 @@ All responses follow standard HTTP semantics with CORS enabled for frontend web 
 
 ### User Library
 
+Pass account cookies per request via the `X-Comix-Cookies` header or server-wide via `COMIX_COOKIES` / `COMIX_COOKIES_FILE`.
+
 | Method | Endpoint | Query Parameters | Description |
 |---|---|---|---|
 | `GET` | `/api/following` | `page`, `folder` | Get followed reading list (`reading`, `completed`, etc.) |
@@ -120,6 +122,8 @@ Test queries, inspect request schemas, and execute live API calls directly from 
 |---|---|---|
 | `HOST` | Server bind interface | `0.0.0.0` |
 | `PORT` | Server listen port | `8000` |
+| `COMIX_COOKIES` | Optional Cookie header string or Netscape cookie text for user routes | *Unset* |
+| `COMIX_COOKIES_FILE` | Optional path to a Netscape `cookies.txt` file for user routes | *Unset* |
 
 ---
 

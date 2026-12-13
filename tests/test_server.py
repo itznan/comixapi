@@ -62,10 +62,21 @@ def test_api_health():
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "healthy"
-    assert data["version"] == "2.0.0"
+    assert data["version"] == "2.0.1"
     assert data["swagger_ui"] == "/docs"
     assert "authenticated_session" not in data
     assert "cookie_file" not in data
+
+
+def test_server_user_routes_forward_cookie_header():
+    """Verify user routes forward X-Comix-Cookies without persisting cookies."""
+    with patch("src.server.ComixAPI") as mock_cls:
+        inst = mock_cls.return_value
+        inst.get_user_history.return_value = [{"title": "History Title"}]
+        resp = client.get("/api/user/history", headers={"X-Comix-Cookies": "session=dummy-token"})
+        assert resp.status_code == 200
+        mock_cls.assert_called_with("", cookies="session=dummy-token")
+        inst.close.assert_called_once()
 
 
 def test_api_search():

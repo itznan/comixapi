@@ -21,7 +21,8 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
                  merge_all: bool = False, keep_images: bool = False,
                  use_aria2: bool = None, from_here: bool = False,
                  include_cover: bool = True, cover_first: bool = False,
-                 generate_comicinfo: bool = True, export_format: str = "pdf"):
+                 generate_comicinfo: bool = True, export_format: str = "pdf",
+                 cookies=None):
         self.target_url = target_url
         self.output_dir = Path(output_dir) if output_dir else None
         self.concurrency = concurrency
@@ -37,8 +38,9 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
 
         fmt = (export_format or "pdf").strip().lower()
         self.export_format = fmt if fmt in ("pdf", "cbz", "epub", "both") else "pdf"
+        self.cookies = cookies
 
-        self.api = ComixAPI(self.target_url)
+        self.api = ComixAPI(self.target_url, cookies=cookies)
 
     def filter_and_deduplicate(self, chapters: list, chapter_range_spec: str = None) -> list:
         """Filter chapters by language/group, handle direct chapter targeting and --from-here, and pick best version per chapter number."""

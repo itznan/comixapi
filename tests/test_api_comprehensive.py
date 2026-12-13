@@ -172,6 +172,34 @@ def test_http_get_uses_urllib_without_cookies():
         assert "Cookie" not in req.headers
 
 
+def test_http_get_sends_user_supplied_netscape_cookies_only_to_base_host(tmp_path, monkeypatch):
+    """Verify user-supplied Netscape cookies work and are scoped to BASE_URL host."""
+    cookie_file = tmp_path / "cookies.txt"
+    cookie_file.write_text(
+        "# Netscape HTTP Cookie File\n"
+        "comix.li\tFALSE\t/\tTRUE\t1900000000\tsession\tdummy-session\n"
+        ".comix.li\tTRUE\t/\tTRUE\t1900000000\tremember_web\tdummy-remember\n"
+        "other.example\tFALSE\t/\tTRUE\t1900000000\texternal\tignore-me\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("COMIX_COOKIES_FILE", str(cookie_file))
+    api = ComixAPI("")
+
+    mock_resp = MagicMock()
+    mock_resp.read.return_value = b'{"ok": true}'
+    mock_resp.__enter__.return_value = mock_resp
+    mock_resp.__exit__.return_value = None
+
+    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+        api._http_get("https://comix.li/api/v1/user/history", is_json=True)
+        req_comix = mock_open.call_args[0][0]
+        assert req_comix.headers.get("Cookie") == "session=dummy-session; remember_web=dummy-remember"
+
+        api._http_get("https://cdn.example.com/image.jpg", is_json=False)
+        req_other = mock_open.call_args[0][0]
+        assert "Cookie" not in req_other.headers
+
+
 def test_http_get_returns_base64_for_x_enc_binary():
     """Verify _http_get preserves binary encrypted responses with x-enc header."""
     api = ComixAPI("")

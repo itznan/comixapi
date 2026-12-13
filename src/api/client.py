@@ -3,6 +3,7 @@ Core HTTP client, session bootstrap, CFG token extraction, and URL parser for Co
 """
 
 import base64
+import os
 import re
 import json
 import time
@@ -19,11 +20,56 @@ from .user import UserMixin
 from .collections import CollectionMixin
 
 
+def _resolve_cookie_header(cookies=None) -> str | None:
+    """Resolve user-supplied cookies (dict, file path, Netscape text, or header string)."""
+    if cookies is None:
+        cookies = os.getenv("COMIX_COOKIES") or os.getenv("COMIX_COOKIES_FILE")
+    if not cookies:
+        return None
+    if isinstance(cookies, dict):
+        pairs = [f"{k}={v}" for k, v in cookies.items() if k and v is not None]
+        return "; ".join(pairs) or None
+
+    raw = str(cookies).strip()
+    if not raw:
+        return None
+    if isinstance(cookies, Path) or ("\n" not in raw and "\t" not in raw and ";" not in raw):
+        try:
+            p = Path(raw)
+            if p.is_file():
+                raw = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+
+    if "\t" in raw:
+        base_host = (urlparse(BASE_URL).hostname or "").lower()
+        pairs = []
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("#HttpOnly_"):
+                line = line[len("#HttpOnly_"):]
+            elif line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 7 and parts[5]:
+                domain = parts[0].lstrip(".").lower()
+                if not domain or not base_host or domain == base_host or base_host.endswith(f".{domain}"):
+                    pairs.append(f"{parts[5]}={parts[6]}")
+        return "; ".join(pairs) or None
+
+    if raw.lower().startswith("cookie:"):
+        raw = raw.split(":", 1)[1].strip()
+    return raw or None
+
+
 class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
     """Client for fetching and decrypting Comix (comix.li) metadata and chapters."""
 
-    def __init__(self, raw_url_or_slug: str = ""):
+    def __init__(self, raw_url_or_slug: str = "", cookies=None):
         self.raw_url_or_slug = raw_url_or_slug.strip() if raw_url_or_slug else ""
+        self.cookie_header = _resolve_cookie_header(cookies)
         self.manga_hid = None
         self.manga_slug = None
         self.manga_title = None
@@ -48,6 +94,11 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
         }
         if is_json:
             headers["X-Requested-With"] = "XMLHttpRequest"
+        if self.cookie_header and not any(k.lower() == "cookie" for k in (extra_headers or {})):
+            req_host = (urlparse(url).hostname or "").lower()
+            base_host = (urlparse(BASE_URL).hostname or "").lower()
+            if req_host and base_host and (req_host == base_host or req_host.endswith(f".{base_host}")):
+                headers["Cookie"] = self.cookie_header
         if extra_headers:
             headers.update(extra_headers)
 

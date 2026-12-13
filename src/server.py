@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
-from fastapi import FastAPI, HTTPException, Query, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Query, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -1021,10 +1021,11 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_following_titles(
         folder: Optional[str] = Query(None, description="Folder filter: 'reading', 'completed', 'paused', 'dropped', 'planning'"),
-        limit: int = Query(50, ge=1, le=100, description="Items per page")
+        limit: int = Query(50, ge=1, le=100, description="Items per page"),
+        request: Request = None
     ):
         """Fetch all bookmarked series from your Comix account."""
-        api = ComixAPI("")
+        api = ComixAPI("", cookies=request.headers.get("x-comix-cookies") if request else None)
         try:
             following = api.get_following_titles(folder=folder, limit_per_page=limit)
             return {
@@ -1044,10 +1045,11 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_following_titles_alias(
         folder: Optional[str] = Query(None, description="Folder filter: 'reading', 'completed', 'paused', 'dropped', 'planning'"),
-        limit: int = Query(50, ge=1, le=100, description="Items per page")
+        limit: int = Query(50, ge=1, le=100, description="Items per page"),
+        request: Request = None
     ):
         """Alias for /api/user/following."""
-        return get_following_titles(folder=folder, limit=limit)
+        return get_following_titles(folder=folder, limit=limit, request=request)
 
     @app.get(
         "/api/user/history",
@@ -1056,10 +1058,11 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_user_history(
         page: int = Query(1, ge=1, description="Page number"),
-        limit: int = Query(20, ge=1, le=50, description="Items per page")
+        limit: int = Query(20, ge=1, le=50, description="Items per page"),
+        request: Request = None
     ):
         """Fetch recently read titles and chapter progress from your account history."""
-        api = ComixAPI("")
+        api = ComixAPI("", cookies=request.headers.get("x-comix-cookies") if request else None)
         try:
             history = api.get_user_history(page=page, limit=limit)
             return {
@@ -1079,10 +1082,11 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_user_history_alias(
         page: int = Query(1, ge=1, description="Page number"),
-        limit: int = Query(20, ge=1, le=50, description="Items per page")
+        limit: int = Query(20, ge=1, le=50, description="Items per page"),
+        request: Request = None
     ):
         """Alias for /api/user/history."""
-        return get_user_history(page=page, limit=limit)
+        return get_user_history(page=page, limit=limit, request=request)
 
     @app.get(
         "/api/user/export",
@@ -1090,10 +1094,11 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         summary="Export Reading List (MAL, AniList, CSV, JSON)"
     )
     def export_bookmarks(
-        format: str = Query("mal", description="Format type: 'mal' (XML), 'anilist' (JSON), 'csv', 'json', or 'txt'")
+        format: str = Query("mal", description="Format type: 'mal' (XML), 'anilist' (JSON), 'csv', 'json', or 'txt'"),
+        request: Request = None
     ):
         """Export bookmarked reading list directly to MyAnimeList XML, AniList JSON, CSV, or raw JSON backup."""
-        api = ComixAPI("")
+        api = ComixAPI("", cookies=request.headers.get("x-comix-cookies") if request else None)
         try:
             data = api.export_user_bookmarks(format_type=format)
             fmt_clean = format.strip().lower()

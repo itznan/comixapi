@@ -45,10 +45,11 @@ class SyncMixin:
         cls,
         folder: str = None,
         interactive: bool = True,
-        downloader_options: dict = None
+        downloader_options: dict = None,
+        cookies=None
     ):
         """Display all bookmarked / followed titles in user's Comix account with optional download."""
-        api = ComixAPI("")
+        api = ComixAPI("", cookies=cookies or (downloader_options or {}).get("cookies"))
         try:
             print("[*] Fetching followed titles from your Comix account...")
             results = api.get_following_titles(folder=folder)
@@ -115,10 +116,11 @@ class SyncMixin:
         page: int = 1,
         limit: int = 20,
         interactive: bool = True,
-        downloader_options: dict = None
+        downloader_options: dict = None,
+        cookies=None
     ):
         """Display recently read chapters from user's reading history with optional download."""
-        api = ComixAPI("")
+        api = ComixAPI("", cookies=cookies or (downloader_options or {}).get("cookies"))
         try:
             print(f"[*] Fetching recently read titles from history (limit: {limit})...")
             results = api.get_user_history(page=page, limit=limit)
@@ -170,10 +172,11 @@ class SyncMixin:
         unread_only: bool = False,
         limit: int = None,
         downloader_options: dict = None,
-        dry_run: bool = False
+        dry_run: bool = False,
+        cookies=None
     ):
         """Check all titles in user's reading list and download new/missing chapters."""
-        api = ComixAPI("")
+        api = ComixAPI("", cookies=cookies or (downloader_options or {}).get("cookies"))
         try:
             folder_desc = f" ({folder.title()})" if folder else ""
             print(f"[*] Fetching followed titles{folder_desc} from your Comix account...")
@@ -272,10 +275,11 @@ class SyncMixin:
     def export_bookmarks(
         cls,
         format_type: str = "mal",
-        output_file: str = None
+        output_file: str = None,
+        cookies=None
     ):
         """Export user bookmarks to MAL, AniList, CSV, or JSON format."""
-        api = ComixAPI("")
+        api = ComixAPI("", cookies=cookies)
         try:
             fmt = (format_type or "mal").strip().lower()
             print(f"[*] Exporting Comix bookmarks in '{fmt.upper()}' format...")

@@ -134,7 +134,13 @@ class UserMixin:
                 entry["rawHistory"] = it
                 normalized.append(entry)
             else:
-                normalized.append(it)
+                entry = dict(it)
+                rp = entry.get("readProgress")
+                if isinstance(rp, dict):
+                    entry.setdefault("lastReadChapter", rp.get("chapter"))
+                    entry.setdefault("lastReadChapterId", rp.get("chapterId"))
+                    entry.setdefault("lastReadAt", rp.get("readAtFormatted"))
+                normalized.append(entry)
 
         return normalized
 

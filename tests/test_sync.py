@@ -70,6 +70,35 @@ def test_get_user_history_normalization():
         assert item["lastReadChapterId"] == "ch139"
 
 
+def test_get_user_history_read_progress_normalization():
+    api = ComixAPI("")
+    api.bridge = MagicMock()
+    api.bridge.sign.return_value = {"token": "signed"}
+
+    history_items = [
+        {
+            "title": "Martial Peak",
+            "hid": "228l2",
+            "latestChapter": 3862,
+            "readProgress": {
+                "chapter": 12,
+                "chapterId": 1861904,
+                "readAtFormatted": "26m ago"
+            }
+        }
+    ]
+
+    with patch.object(api, "_http_get", return_value={"raw": 1}), \
+         patch.object(api.bridge, "decrypt", return_value={"result": {"items": history_items}}):
+        results = api.get_user_history()
+        assert len(results) == 1
+        item = results[0]
+        assert item["title"] == "Martial Peak"
+        assert item["lastReadChapter"] == 12
+        assert item["lastReadChapterId"] == 1861904
+        assert item["lastReadAt"] == "26m ago"
+
+
 def test_export_user_bookmarks_formats():
     api = ComixAPI("")
     api.bridge = MagicMock()
