@@ -4,7 +4,7 @@ Manga search, trending discovery, category filtering, and scanlation group metad
 
 import urllib.parse
 from typing import Any
-from ..config import BASE_URL, API_BASE, GENRE_MAP, DEMOGRAPHIC_MAP
+from ..config import GENRE_MAP, DEMOGRAPHIC_MAP
 
 
 class SearchMixin:
@@ -202,12 +202,12 @@ class SearchMixin:
                 pairs.append((k, v))
 
         qs = urllib.parse.urlencode(pairs)
-        full_url = f"{API_BASE}{url_path}?{qs}"
+        full_url = f"{self.api_base}{url_path}?{qs}"
 
         encrypted_json = self._http_get(
             full_url,
             is_json=True,
-            extra_headers={"Referer": f"{BASE_URL}/browse"}
+            extra_headers={"Referer": f"{self.base_url}/browse"}
         )
         decrypted = self.bridge.decrypt(url_path, encrypted_json)
         items = self._extract_items(decrypted)
@@ -240,8 +240,8 @@ class SearchMixin:
         params = {"type": trend_type, "days": valid_days, "limit": limit}
         signed = self.bridge.sign(url_path, params=params)
         qs = urllib.parse.urlencode(signed, doseq=True)
-        full_url = f"{API_BASE}{url_path}?{qs}"
-        encrypted = self._http_get(full_url, is_json=True, extra_headers={"Referer": BASE_URL})
+        full_url = f"{self.api_base}{url_path}?{qs}"
+        encrypted = self._http_get(full_url, is_json=True, extra_headers={"Referer": self.base_url})
         decrypted = self.bridge.decrypt(url_path, encrypted)
         return self._extract_items(decrypted)
 
@@ -257,8 +257,8 @@ class SearchMixin:
         url_path = f"/manga/{hid}/groups"
         signed = self.bridge.sign(url_path, manga_id=hid)
         sig = signed.get("_", "")
-        full_url = f"{API_BASE}{url_path}?_={sig}"
-        encrypted = self._http_get(full_url, is_json=True, extra_headers={"Referer": BASE_URL})
+        full_url = f"{self.api_base}{url_path}?_={sig}"
+        encrypted = self._http_get(full_url, is_json=True, extra_headers={"Referer": self.base_url})
         decrypted = self.bridge.decrypt(url_path, encrypted, manga_id=hid)
         return self._extract_items(decrypted)
 

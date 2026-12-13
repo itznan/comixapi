@@ -22,7 +22,7 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
                  use_aria2: bool = None, from_here: bool = False,
                  include_cover: bool = True, cover_first: bool = False,
                  generate_comicinfo: bool = True, export_format: str = "pdf",
-                 cookies=None):
+                 cookies=None, base_url: str = None):
         self.target_url = target_url
         self.output_dir = Path(output_dir) if output_dir else None
         self.concurrency = concurrency
@@ -39,8 +39,9 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
         fmt = (export_format or "pdf").strip().lower()
         self.export_format = fmt if fmt in ("pdf", "cbz", "epub", "both") else "pdf"
         self.cookies = cookies
+        self.base_url = base_url
 
-        self.api = ComixAPI(self.target_url, cookies=cookies)
+        self.api = ComixAPI(self.target_url, cookies=cookies, base_url=base_url)
 
     def filter_and_deduplicate(self, chapters: list, chapter_range_spec: str = None) -> list:
         """Filter chapters by language/group, handle direct chapter targeting and --from-here, and pick best version per chapter number."""
@@ -193,7 +194,12 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
         # Build chapter-specific ComicInfo.xml metadata for CBZ
         ch_comicinfo_str = None
         if self.generate_comicinfo and hasattr(self.api, "metadata") and self.api.metadata:
-            ch_comicinfo_str = generate_comic_info_xml(self.api.metadata, chapter=chapter, page_count=len(img_urls))
+            ch_comicinfo_str = generate_comic_info_xml(
+                self.api.metadata,
+                chapter=chapter,
+                page_count=len(img_urls),
+                base_url=self.api.base_url
+            )
 
         saved_path = None
         if self.export_format == "cbz":
@@ -295,13 +301,13 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
                     poster_url = poster_data
 
                 if poster_url:
-                    if download_cover(poster_url, cover_path):
+                    if download_cover(poster_url, cover_path, base_url=self.api.base_url):
                         print(f"[+] Downloaded official cover poster: {cover_path.name}")
 
             # 2. Generate standard ComicInfo.xml metadata for media servers (Komga, Kavita, Calibre)
             comicinfo_path = self.output_dir / "ComicInfo.xml"
             if self.generate_comicinfo:
-                save_comic_info_xml(self.api.metadata, comicinfo_path)
+                save_comic_info_xml(self.api.metadata, comicinfo_path, base_url=self.api.base_url)
                 print(f"[+] Generated ComicInfo.xml metadata for {self.api.manga_title}")
 
             downloaded_files = []

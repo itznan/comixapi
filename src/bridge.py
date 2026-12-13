@@ -10,11 +10,19 @@ from pathlib import Path
 class NodeSignerBridge:
     """Bridge communicating with comix_signer.js over stdin/stdout."""
 
-    def __init__(self, script_path: str, secure_js_path: str, cfg_token: str, manga_id: str):
+    def __init__(
+        self,
+        script_path: str,
+        secure_js_path: str,
+        cfg_token: str,
+        manga_id: str,
+        base_url: str = "https://comix.li"
+    ):
         self.script_path = str(Path(script_path).resolve())
         self.secure_js_path = str(Path(secure_js_path).resolve()).replace("\\", "/")
         self.cfg_token = cfg_token
         self.manga_id = manga_id
+        self.base_url = (base_url or "https://comix.li").rstrip("/")
         self._msg_id = 0
 
         self.proc = subprocess.Popen(
@@ -31,7 +39,8 @@ class NodeSignerBridge:
             "action": "init",
             "securePath": self.secure_js_path,
             "cfg": self.cfg_token,
-            "mangaId": self.manga_id
+            "mangaId": self.manga_id,
+            "baseUrl": self.base_url
         })
         if not res.get("success"):
             raise RuntimeError(f"Signer bridge init failed: {res.get('error')}")

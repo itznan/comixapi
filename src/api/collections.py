@@ -3,7 +3,6 @@ Curated collections and reading lists retrieval (/collections/{id}/items).
 """
 
 import urllib.parse
-from ..config import BASE_URL, API_BASE
 
 
 class CollectionMixin:
@@ -46,11 +45,11 @@ class CollectionMixin:
         try:
             signed = self.bridge.sign(url_path)
             sig = signed.get("_", "")
-            full_url = f"{API_BASE}{url_path}" + (f"?_={sig}" if sig else "")
+            full_url = f"{self.api_base}{url_path}" + (f"?_={sig}" if sig else "")
             encrypted = self._http_get(
                 full_url,
                 is_json=True,
-                extra_headers={"Referer": f"{BASE_URL}/collections/{cid}"}
+                extra_headers={"Referer": f"{self.base_url}/collections/{cid}"}
             )
             decrypted = self.bridge.decrypt(url_path, encrypted)
             if isinstance(decrypted, dict):
@@ -79,12 +78,12 @@ class CollectionMixin:
             params = {"page": page, "limit": limit_per_page}
             signed = self.bridge.sign(url_path, params=params)
             qs = urllib.parse.urlencode(signed, doseq=True)
-            full_url = f"{API_BASE}{url_path}?{qs}"
+            full_url = f"{self.api_base}{url_path}?{qs}"
 
             encrypted = self._http_get(
                 full_url,
                 is_json=True,
-                extra_headers={"Referer": f"{BASE_URL}/collections/{cid}"}
+                extra_headers={"Referer": f"{self.base_url}/collections/{cid}"}
             )
             decrypted = self.bridge.decrypt(url_path, encrypted)
             raw_items = self._extract_items(decrypted)

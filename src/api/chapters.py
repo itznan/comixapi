@@ -4,7 +4,6 @@ Chapter retrieval, pagination, page extraction, and image decryption logic.
 
 import urllib.parse
 from urllib.parse import urljoin
-from ..config import BASE_URL, API_BASE
 
 
 class ChapterMixin:
@@ -46,9 +45,9 @@ class ChapterMixin:
             url_path = f"/manga/{self.manga_hid}/chapters"
             signed_params = self.bridge.sign(url_path, params={"limit": limit, "page": page})
             qs = urllib.parse.urlencode(signed_params, doseq=True)
-            full_url = f"{API_BASE}{url_path}?{qs}"
+            full_url = f"{self.api_base}{url_path}?{qs}"
 
-            referer = f"{BASE_URL}/title/{self.manga_slug}" if self.manga_slug else BASE_URL
+            referer = f"{self.base_url}/title/{self.manga_slug}" if self.manga_slug else self.base_url
             encrypted_json = self._http_get(full_url, is_json=True, extra_headers={
                 "Referer": referer
             })
@@ -85,10 +84,10 @@ class ChapterMixin:
         url_path = f"/chapters/{ch_id}"
         signed_params = self.bridge.sign(url_path, chapter_id=ch_id)
         qs = urllib.parse.urlencode(signed_params, doseq=True)
-        full_url = f"{API_BASE}{url_path}?{qs}"
+        full_url = f"{self.api_base}{url_path}?{qs}"
 
         ch_url = chapter.get("url", "")
-        referer = f"{BASE_URL}{ch_url}" if ch_url else (f"{BASE_URL}/title/{self.manga_slug}" if self.manga_slug else f"{BASE_URL}/chapter/{ch_id}")
+        referer = f"{self.base_url}{ch_url}" if ch_url else (f"{self.base_url}/title/{self.manga_slug}" if self.manga_slug else f"{self.base_url}/chapter/{ch_id}")
 
         encrypted = self._http_get(full_url, is_json=True, extra_headers={"Referer": referer})
         decrypted = self.bridge.decrypt(url_path, encrypted, chapter_id=ch_id)
@@ -130,8 +129,8 @@ class ChapterMixin:
         url_path = f"/chapters/{ch_id}"
         signed_params = self.bridge.sign(url_path, chapter_id=ch_id)
         qs = urllib.parse.urlencode(signed_params, doseq=True)
-        full_url = f"{API_BASE}{url_path}?{qs}"
-        referer = f"{BASE_URL}/chapter/{ch_id}"
+        full_url = f"{self.api_base}{url_path}?{qs}"
+        referer = f"{self.base_url}/chapter/{ch_id}"
 
         encrypted = self._http_get(full_url, is_json=True, extra_headers={"Referer": referer})
         decrypted = self.bridge.decrypt(url_path, encrypted, chapter_id=ch_id)
@@ -189,9 +188,9 @@ class ChapterMixin:
 
         signed_params = self.bridge.sign(url_path, params=params)
         qs = urllib.parse.urlencode(signed_params, doseq=True)
-        full_url = f"{API_BASE}{url_path}?{qs}"
+        full_url = f"{self.api_base}{url_path}?{qs}"
 
-        referer = f"{BASE_URL}/title/{self.manga_slug}" if self.manga_slug else BASE_URL
+        referer = f"{self.base_url}/title/{self.manga_slug}" if self.manga_slug else self.base_url
         encrypted_json = self._http_get(full_url, is_json=True, extra_headers={
             "Referer": referer
         })

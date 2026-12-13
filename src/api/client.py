@@ -12,7 +12,7 @@ from urllib.parse import urlparse, urljoin
 import urllib.request
 import urllib.error
 
-from ..config import USER_AGENT, BASE_URL
+from ..config import USER_AGENT, BASE_URL, is_comix_host, normalize_base_url
 from ..bridge import NodeSignerBridge
 from .chapters import ChapterMixin
 from .search import SearchMixin
@@ -20,7 +20,25 @@ from .user import UserMixin
 from .collections import CollectionMixin
 
 
-def _resolve_cookie_header(cookies=None) -> str | None:
+def _detect_base_url(raw: str = "", base_url: str = None) -> str:
+    """Resolve Comix mirror base URL from explicit arg, target URL, COMIX_BASE_URL, or default."""
+    if base_url:
+        return normalize_base_url(base_url)
+    if raw:
+        candidate = raw.strip()
+        if not candidate.startswith(("http://", "https://")):
+            first = candidate.lstrip("/").split("/", 1)[0].lower()
+            if is_comix_host(first):
+                candidate = f"https://{candidate.lstrip('/')}"
+        if candidate.startswith(("http://", "https://")):
+            parsed = urlparse(candidate)
+            if parsed.netloc:
+                return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+    env_base = os.getenv("COMIX_BASE_URL")
+    return normalize_base_url(env_base) if env_base else BASE_URL
+
+
+def _resolve_cookie_header(cookies=None, base_url: str = BASE_URL) -> str | None:
     """Resolve user-supplied cookies (dict, file path, Netscape text, or header string)."""
     if cookies is None:
         cookies = os.getenv("COMIX_COOKIES") or os.getenv("COMIX_COOKIES_FILE")
@@ -42,7 +60,7 @@ def _resolve_cookie_header(cookies=None) -> str | None:
             pass
 
     if "\t" in raw:
-        base_host = (urlparse(BASE_URL).hostname or "").lower()
+        base_host = (urlparse(base_url).hostname or "").lower()
         pairs = []
         for line in raw.splitlines():
             line = line.strip()
@@ -67,9 +85,11 @@ def _resolve_cookie_header(cookies=None) -> str | None:
 class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
     """Client for fetching and decrypting Comix (comix.li) metadata and chapters."""
 
-    def __init__(self, raw_url_or_slug: str = "", cookies=None):
+    def __init__(self, raw_url_or_slug: str = "", cookies=None, base_url: str = None):
         self.raw_url_or_slug = raw_url_or_slug.strip() if raw_url_or_slug else ""
-        self.cookie_header = _resolve_cookie_header(cookies)
+        self.base_url = _detect_base_url(self.raw_url_or_slug, base_url)
+        self.api_base = f"{self.base_url}/api/v1"
+        self.cookie_header = _resolve_cookie_header(cookies, base_url=self.base_url)
         self.manga_hid = None
         self.manga_slug = None
         self.manga_title = None
@@ -90,13 +110,13 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
         headers = {
             "User-Agent": USER_AGENT,
             "Accept": "application/json, text/plain, */*" if is_json else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Referer": BASE_URL,
+            "Referer": self.base_url,
         }
         if is_json:
             headers["X-Requested-With"] = "XMLHttpRequest"
         if self.cookie_header and not any(k.lower() == "cookie" for k in (extra_headers or {})):
             req_host = (urlparse(url).hostname or "").lower()
-            base_host = (urlparse(BASE_URL).hostname or "").lower()
+            base_host = (urlparse(self.base_url).hostname or "").lower()
             if req_host and base_host and (req_host == base_host or req_host.endswith(f".{base_host}")):
                 headers["Cookie"] = self.cookie_header
         if extra_headers:
@@ -131,15 +151,18 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
         """Extract hid, slug, and optional target chapter id / number from URL or slug string."""
         url = self.raw_url_or_slug
         if not url:
-            return BASE_URL
+            return self.base_url
 
-        if not url.startswith("http"):
-            if url.startswith("/"):
-                url = f"{BASE_URL}{url}"
+        if not url.startswith(("http://", "https://")):
+            first = url.lstrip("/").split("/", 1)[0].lower()
+            if is_comix_host(first):
+                url = f"https://{url.lstrip('/')}"
+            elif url.startswith("/"):
+                url = f"{self.base_url}{url}"
             elif url.startswith("title/"):
-                url = f"{BASE_URL}/{url}"
+                url = f"{self.base_url}/{url}"
             else:
-                url = f"{BASE_URL}/title/{url}"
+                url = f"{self.base_url}/title/{url}"
 
         parsed = urlparse(url)
         path = parsed.path.strip("/")
@@ -190,9 +213,9 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
         if slug_part:
             self.manga_hid = slug_part.split("-")[0]
             self.manga_slug = slug_part
-            return f"{BASE_URL}/title/{slug_part}"
+            return f"{self.base_url}/title/{slug_part}"
 
-        return BASE_URL
+        return self.base_url
 
     def bootstrap(self):
         """Fetch page HTML, extract CFG token, title, download security bundle, and init bridge."""
@@ -204,7 +227,7 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
             print(f"[*] Accessing manga page: {title_url}")
             html = self._http_get(title_url)
         else:
-            title_url = BASE_URL
+            title_url = self.base_url
             print(f"[*] Initializing Comix session: {title_url}")
             html = self._http_get(title_url)
 
@@ -291,7 +314,8 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
             script_path=str(signer_script),
             secure_js_path=self.secure_js_path,
             cfg_token=self.cfg_token,
-            manga_id=self.manga_hid or ""
+            manga_id=self.manga_hid or "",
+            base_url=self.base_url
         )
 
     def close(self):

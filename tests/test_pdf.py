@@ -83,8 +83,9 @@ def test_download_single_image_referer_only_for_comix_li(tmp_path):
     mock_resp.__exit__.return_value = None
 
     with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
-        assert download_single_image("https://comix.li/images/covers/a.jpg", tmp_path / "cover.jpg") is True
-        assert mock_open.call_args[0][0].headers.get("Referer") == "https://comix.li"
+        for domain in ("comix.li", "comix.st", "comix.ws"):
+            assert download_single_image(f"https://{domain}/images/covers/a.jpg", tmp_path / "cover.jpg") is True
+            assert mock_open.call_args[0][0].headers.get("Referer") == f"https://{domain}"
 
     with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
         assert download_single_image("https://pq4.mattspace.site/hi/page.webp", tmp_path / "page.webp") is True

@@ -6,7 +6,6 @@ import csv
 import io
 import json
 import urllib.parse
-from ..config import BASE_URL, API_BASE
 
 FOLDER_NAME_MAP = {
     1: "reading",
@@ -61,12 +60,12 @@ class UserMixin:
             params = {"page": page, "limit": limit_per_page}
             signed = self.bridge.sign(url_path, params=params)
             qs = urllib.parse.urlencode(signed, doseq=True)
-            full_url = f"{API_BASE}{url_path}?{qs}"
+            full_url = f"{self.api_base}{url_path}?{qs}"
 
             encrypted = self._http_get(
                 full_url,
                 is_json=True,
-                extra_headers={"Referer": f"{BASE_URL}/user/bookmark"}
+                extra_headers={"Referer": f"{self.base_url}/user/bookmark"}
             )
             decrypted = self.bridge.decrypt(url_path, encrypted)
             items = self._extract_items(decrypted)
@@ -108,12 +107,12 @@ class UserMixin:
         params = {"page": page, "limit": limit}
         signed = self.bridge.sign(url_path, params=params)
         qs = urllib.parse.urlencode(signed, doseq=True)
-        full_url = f"{API_BASE}{url_path}?{qs}"
+        full_url = f"{self.api_base}{url_path}?{qs}"
 
         encrypted = self._http_get(
             full_url,
             is_json=True,
-            extra_headers={"Referer": f"{BASE_URL}/user/history"}
+            extra_headers={"Referer": f"{self.base_url}/user/history"}
         )
         decrypted = self.bridge.decrypt(url_path, encrypted)
         raw_items = self._extract_items(decrypted)
@@ -239,8 +238,8 @@ class UserMixin:
             try:
                 signed = self.bridge.sign(url_path, params={"format": "mal"})
                 qs = urllib.parse.urlencode(signed, doseq=True)
-                full_url = f"{API_BASE}{url_path}?{qs}"
-                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{BASE_URL}/user/list-backup"})
+                full_url = f"{self.api_base}{url_path}?{qs}"
+                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{self.base_url}/user/list-backup"})
                 if raw and isinstance(raw, str) and ("<myanimelist>" in raw or "<manga>" in raw):
                     return raw
                 # Check if wrapped in JSON
@@ -271,8 +270,8 @@ class UserMixin:
             try:
                 signed = self.bridge.sign(url_path, params={"format": "csv"})
                 qs = urllib.parse.urlencode(signed, doseq=True)
-                full_url = f"{API_BASE}{url_path}?{qs}"
-                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{BASE_URL}/user/list-backup"})
+                full_url = f"{self.api_base}{url_path}?{qs}"
+                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{self.base_url}/user/list-backup"})
                 if raw and isinstance(raw, str) and not raw.strip().startswith("<") and "," in raw:
                     return raw
             except Exception:
@@ -287,8 +286,8 @@ class UserMixin:
             try:
                 signed = self.bridge.sign(url_path, params={"format": "txt"})
                 qs = urllib.parse.urlencode(signed, doseq=True)
-                full_url = f"{API_BASE}{url_path}?{qs}"
-                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{BASE_URL}/user/list-backup"})
+                full_url = f"{self.api_base}{url_path}?{qs}"
+                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{self.base_url}/user/list-backup"})
                 if raw and isinstance(raw, str) and not raw.strip().startswith("<") and len(raw) > 5:
                     return raw
             except Exception:
@@ -347,8 +346,8 @@ class UserMixin:
             try:
                 signed = self.bridge.sign(url_path, params={"format": "json"})
                 qs = urllib.parse.urlencode(signed, doseq=True)
-                full_url = f"{API_BASE}{url_path}?{qs}"
-                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{BASE_URL}/user/list-backup"})
+                full_url = f"{self.api_base}{url_path}?{qs}"
+                raw = self._http_get(full_url, is_json=False, extra_headers={"Referer": f"{self.base_url}/user/list-backup"})
                 parsed = json.loads(raw)
                 try:
                     decrypted = self.bridge.decrypt(url_path, parsed)

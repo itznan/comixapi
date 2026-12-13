@@ -22,6 +22,20 @@ def test_parse_comic_url_standard_title():
     assert api.target_chapter_num is None
 
 
+def test_parse_comic_url_mirrors():
+    for raw, expected_base in [
+        ("https://comix.st/title/emqg8-solo-leveling/9567548-chapter-40.6", "https://comix.st"),
+        ("https://comix.ws/title/emqg8-solo-leveling/9567548-chapter-40.6", "https://comix.ws"),
+        ("comix.st/title/emqg8-solo-leveling", "https://comix.st"),
+        ("comix.ws/title/emqg8-solo-leveling", "https://comix.ws"),
+    ]:
+        api = ComixAPI(raw)
+        assert api.base_url == expected_base
+        assert api.api_base == f"{expected_base}/api/v1"
+        assert api.parse_comic_url() == f"{expected_base}/title/emqg8-solo-leveling"
+        assert api.manga_hid == "emqg8"
+
+
 def test_parse_comic_url_chapter_with_id_and_float_num():
     api = ComixAPI("https://comix.li/title/emqg8-solo-leveling/9567548-chapter-40.6")
     title_url = api.parse_comic_url()

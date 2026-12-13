@@ -3,6 +3,7 @@ Curated collection downloader: batch-download every series in a user's collectio
 """
 
 from pathlib import Path
+from ..config import resolve_mirror_base
 from ..utils import sanitize_filename, print_manga_table, parse_chapter_spec
 from ..api import ComixAPI
 
@@ -19,7 +20,9 @@ class CollectionDownloaderMixin:
         dry_run: bool = False
     ):
         """Batch-download or interactively select titles from a Comix curated collection."""
-        api = ComixAPI("")
+        opts = downloader_options or {}
+        mirror_base = resolve_mirror_base(collection_target) or opts.get("base_url")
+        api = ComixAPI("", cookies=opts.get("cookies"), base_url=mirror_base)
 
         try:
             cid = api.parse_collection_id(collection_target)
@@ -65,6 +68,7 @@ class CollectionDownloaderMixin:
                     print(f"[*] Selected {len(selected_items)} out of {len(items)} series.")
 
             base_opts = downloader_options.copy() if downloader_options else {}
+            base_opts.setdefault("base_url", api.base_url)
             base_output = Path(base_opts.get("output_dir") or "./downloads")
             chapter_range = base_opts.pop("chapter_range", None) or "all"
 

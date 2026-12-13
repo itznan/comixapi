@@ -46,10 +46,15 @@ class SyncMixin:
         folder: str = None,
         interactive: bool = True,
         downloader_options: dict = None,
-        cookies=None
+        cookies=None,
+        base_url: str = None
     ):
         """Display all bookmarked / followed titles in user's Comix account with optional download."""
-        api = ComixAPI("", cookies=cookies or (downloader_options or {}).get("cookies"))
+        api = ComixAPI(
+            "",
+            cookies=cookies or (downloader_options or {}).get("cookies"),
+            base_url=base_url or (downloader_options or {}).get("base_url")
+        )
         try:
             print("[*] Fetching followed titles from your Comix account...")
             results = api.get_following_titles(folder=folder)
@@ -117,10 +122,15 @@ class SyncMixin:
         limit: int = 20,
         interactive: bool = True,
         downloader_options: dict = None,
-        cookies=None
+        cookies=None,
+        base_url: str = None
     ):
         """Display recently read chapters from user's reading history with optional download."""
-        api = ComixAPI("", cookies=cookies or (downloader_options or {}).get("cookies"))
+        api = ComixAPI(
+            "",
+            cookies=cookies or (downloader_options or {}).get("cookies"),
+            base_url=base_url or (downloader_options or {}).get("base_url")
+        )
         try:
             print(f"[*] Fetching recently read titles from history (limit: {limit})...")
             results = api.get_user_history(page=page, limit=limit)
@@ -173,10 +183,15 @@ class SyncMixin:
         limit: int = None,
         downloader_options: dict = None,
         dry_run: bool = False,
-        cookies=None
+        cookies=None,
+        base_url: str = None
     ):
         """Check all titles in user's reading list and download new/missing chapters."""
-        api = ComixAPI("", cookies=cookies or (downloader_options or {}).get("cookies"))
+        api = ComixAPI(
+            "",
+            cookies=cookies or (downloader_options or {}).get("cookies"),
+            base_url=base_url or (downloader_options or {}).get("base_url")
+        )
         try:
             folder_desc = f" ({folder.title()})" if folder else ""
             print(f"[*] Fetching followed titles{folder_desc} from your Comix account...")
@@ -246,10 +261,10 @@ class SyncMixin:
                             manga_dir.mkdir(parents=True, exist_ok=True)
                             cover_file = manga_dir / "cover.jpg"
                             if not cover_file.exists():
-                                download_cover(downloader.api.metadata, cover_file)
+                                download_cover(downloader.api.metadata, cover_file, base_url=downloader.api.base_url)
                             comicinfo_file = manga_dir / "ComicInfo.xml"
                             if not comicinfo_file.exists():
-                                save_comic_info_xml(downloader.api.metadata, comicinfo_file)
+                                save_comic_info_xml(downloader.api.metadata, comicinfo_file, base_url=downloader.api.base_url)
 
                             for ch in needed_chapters:
                                 ch_cover = cover_file if (cover_file.exists() and ch.get("number") in (1, 1.0, 0, 0.0)) else None
@@ -276,10 +291,11 @@ class SyncMixin:
         cls,
         format_type: str = "mal",
         output_file: str = None,
-        cookies=None
+        cookies=None,
+        base_url: str = None
     ):
         """Export user bookmarks to MAL, AniList, CSV, or JSON format."""
-        api = ComixAPI("", cookies=cookies)
+        api = ComixAPI("", cookies=cookies, base_url=base_url)
         try:
             fmt = (format_type or "mal").strip().lower()
             print(f"[*] Exporting Comix bookmarks in '{fmt.upper()}' format...")

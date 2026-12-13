@@ -7,7 +7,7 @@
 ![Docker](https://img.shields.io/badge/docker-ready-2496ED.svg?logo=docker&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-> **High-performance FastAPI REST API & scraper service for Comix (`comix.li`) manga, manhwa & webtoons. Interactive Swagger UI, CORS image proxy, and Docker ready.**
+> **High-performance FastAPI REST API & scraper service for Comix (`comix.li`, `comix.st`, `comix.ws`) manga, manhwa & webtoons. Interactive Swagger UI, CORS image proxy, and Docker ready.**
 
 *Looking for the standalone terminal CLI tool? Check out [comix-downloader](https://github.com/itznan/comix-downloader).*
 
@@ -122,6 +122,7 @@ Test queries, inspect request schemas, and execute live API calls directly from 
 |---|---|---|
 | `HOST` | Server bind interface | `0.0.0.0` |
 | `PORT` | Server listen port | `8000` |
+| `COMIX_BASE_URL` | Default Comix mirror (`comix.li`, `comix.st`, or `comix.ws`) | `https://comix.li` |
 | `COMIX_COOKIES` | Optional Cookie header string or Netscape cookie text for user routes | *Unset* |
 | `COMIX_COOKIES_FILE` | Optional path to a Netscape `cookies.txt` file for user routes | *Unset* |
 

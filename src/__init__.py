@@ -2,7 +2,7 @@
 Comix (comix.li) PDF/CBZ/EPUB Downloader package.
 """
 
-__version__ = "2.0.1"
+__version__ = "2.1.0"
 
 from .config import USER_AGENT, BASE_URL, API_BASE
 from .downloader import ComixDownloader

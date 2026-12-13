@@ -1,6 +1,6 @@
 /**
- * Unofficial Comix (comix.li) Security & Token Bridge
- * Executes the sandboxed comix.li security bundle to sign requests and decrypt payloads.
+ * Unofficial Comix (comix.li / comix.st / comix.ws) Security & Token Bridge
+ * Executes the sandboxed Comix security bundle to sign requests and decrypt payloads.
  */
 
 import fs from 'fs';
@@ -58,8 +58,10 @@ function createRecursiveProxy(name, overrides = {}) {
   });
 }
 
-function createAxiosSandbox(securePath, cfgToken, mangaId, chapterId, urlPath) {
+function createAxiosSandbox(securePath, cfgToken, mangaId, chapterId, urlPath, baseUrl = 'https://comix.li') {
   const processedJs = getProcessedJs(securePath);
+  const parsedBase = new URL(baseUrl || 'https://comix.li');
+  const origin = parsedBase.origin;
 
   const documentOverrides = {
     querySelector: (selector) => {
@@ -88,33 +90,33 @@ function createAxiosSandbox(securePath, cfgToken, mangaId, chapterId, urlPath) {
     body: createRecursiveProxy('document.body')
   };
 
-  let pageUrl = 'https://comix.li';
+  let pageUrl = origin;
   let pagePath = '/';
   if (mangaId) {
     pageUrl = chapterId
-      ? `https://comix.li/title/${mangaId}-slug/${chapterId}-chapter-1`
-      : `https://comix.li/title/${mangaId}-slug`;
+      ? `${origin}/title/${mangaId}-slug/${chapterId}-chapter-1`
+      : `${origin}/title/${mangaId}-slug`;
     pagePath = chapterId
       ? `/title/${mangaId}-slug/${chapterId}-chapter-1`
       : `/title/${mangaId}-slug`;
   } else if (urlPath && (urlPath.startsWith('/manga') || urlPath.startsWith('/browse'))) {
-    pageUrl = 'https://comix.li/browse';
+    pageUrl = `${origin}/browse`;
     pagePath = '/browse';
   } else if (urlPath && urlPath.startsWith('/collections')) {
-    pageUrl = 'https://comix.li/collections';
+    pageUrl = `${origin}/collections`;
     pagePath = '/collections';
   } else if (urlPath && urlPath.startsWith('/user')) {
-    pageUrl = 'https://comix.li/user/bookmark';
+    pageUrl = `${origin}/user/bookmark`;
     pagePath = '/user/bookmark';
   }
 
   const mockLocation = createRecursiveProxy('location', {
     href: pageUrl,
-    origin: 'https://comix.li',
-    protocol: 'https:',
-    host: 'comix.li',
-    hostname: 'comix.li',
-    port: '',
+    origin,
+    protocol: parsedBase.protocol,
+    host: parsedBase.host,
+    hostname: parsedBase.hostname,
+    port: parsedBase.port || '',
     pathname: pagePath,
     search: '',
     hash: '',
@@ -194,6 +196,7 @@ const rl = readline.createInterface({
 let currentSecurePath = '';
 let currentCfg = '';
 let currentMangaId = '';
+let currentBaseUrl = 'https://comix.li';
 
 rl.on('line', async (line) => {
   if (!line.trim()) return;
@@ -205,6 +208,7 @@ rl.on('line', async (line) => {
       currentSecurePath = msg.securePath;
       currentCfg = msg.cfg;
       currentMangaId = msg.mangaId;
+      if (msg.baseUrl) currentBaseUrl = String(msg.baseUrl).replace(/\/+$/, '');
       console.log(JSON.stringify({ id, success: true }));
       return;
     }
@@ -212,7 +216,7 @@ rl.on('line', async (line) => {
     if (action === 'sign') {
       const { urlPath, params = {}, chapterId, mangaId } = msg;
       const targetMangaId = mangaId || currentMangaId;
-      const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath);
+      const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath, currentBaseUrl);
       const config = { url: urlPath, params: { ...params }, headers: {} };
       const resConfig = await axiosInstance.requestInterceptor(config);
       console.log(JSON.stringify({ id, success: true, params: resConfig.params }));
@@ -223,7 +227,7 @@ rl.on('line', async (line) => {
       const { urlPath, data, headers: msgHeaders, chapterId, mangaId } = msg;
       if (data && typeof data === 'object' && typeof data.__enc_b64__ === 'string') {
         const targetMangaId = mangaId || currentMangaId;
-        const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath);
+        const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath, currentBaseUrl);
         const buf = Buffer.from(data.__enc_b64__, 'base64');
         const arrayBuf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
         const headers = data.__headers__ || msgHeaders || { 'x-enc': '1' };
@@ -241,7 +245,7 @@ rl.on('line', async (line) => {
         return;
       }
       const targetMangaId = mangaId || currentMangaId;
-      const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath);
+      const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath, currentBaseUrl);
       const decrypted = await axiosInstance.responseInterceptor({
         data,
         headers: Object.keys(headers).length ? headers : { 'x-enc': '1' },

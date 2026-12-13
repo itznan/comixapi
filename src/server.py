@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 try:
     from . import __version__ as APP_VERSION
-    from .config import USER_AGENT, BASE_URL
+    from .config import USER_AGENT, BASE_URL, resolve_mirror_base
     from .api import ComixAPI
     from .downloader import ComixDownloader
     from .pdf import is_aria2c_available
@@ -25,13 +25,13 @@ except (ImportError, ValueError):
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from src import __version__ as APP_VERSION
-    from src.config import USER_AGENT, BASE_URL
+    from src.config import USER_AGENT, BASE_URL, resolve_mirror_base
     from src.api import ComixAPI
     from src.downloader import ComixDownloader
     from src.pdf import is_aria2c_available
 
 
-def proxy_image_url(url: Optional[str]) -> Optional[str]:
+def proxy_image_url(url: Optional[str], base_url: str = BASE_URL) -> Optional[str]:
     """Wrap image URL into local CORS & CORP image proxy endpoint."""
     if not url:
         return None
@@ -41,7 +41,7 @@ def proxy_image_url(url: Optional[str]) -> Optional[str]:
     if url_str.startswith("/api/image?url="):
         return url_str
     if url_str.startswith("/"):
-        url_str = f"{BASE_URL}{url_str}"
+        url_str = f"{base_url.rstrip('/')}{url_str}"
     return f"/api/image?url={url_str}"
 
 
@@ -110,7 +110,7 @@ def is_nsfw_item(item: dict) -> bool:
     return False
 
 
-def format_home_item(item: dict) -> dict:
+def format_home_item(item: dict, base_url: str = BASE_URL) -> dict:
     """Format manga item for /api/manga/home response."""
     item_id = _extract_item_slug_id(item)
 
@@ -139,14 +139,14 @@ def format_home_item(item: dict) -> dict:
 
     return {
         "title": item.get("title", ""),
-        "cover": proxy_image_url(get_item_image_url(item)),
+        "cover": proxy_image_url(get_item_image_url(item), base_url=base_url),
         "chapter": chapter_str,
         "genres": genre_names,
         "id": item_id
     }
 
 
-def format_search_item(item: dict) -> dict:
+def format_search_item(item: dict, base_url: str = BASE_URL) -> dict:
     """Format manga item for /api/manga/search, /browse, and /filter response."""
     item_id = _extract_item_slug_id(item)
 
@@ -163,7 +163,7 @@ def format_search_item(item: dict) -> dict:
     return {
         "id": item_id,
         "title": item.get("title", ""),
-        "img": proxy_image_url(get_item_image_url(item)),
+        "img": proxy_image_url(get_item_image_url(item), base_url=base_url),
         "status": item.get("status", 1),
         "score": score,
         "type": item.get("type") or item.get("comic_type") or "manga"
@@ -352,9 +352,9 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 "User-Agent": USER_AGENT,
                 "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
             }
-            base_host = urllib.parse.urlparse(BASE_URL).netloc
-            if base_host and base_host in raw_url:
-                img_headers["Referer"] = BASE_URL
+            referer = resolve_mirror_base(raw_url)
+            if referer:
+                img_headers["Referer"] = referer
 
             req = urllib.request.Request(raw_url, headers=img_headers)
             with urllib.request.urlopen(req, timeout=15) as resp:
@@ -397,8 +397,8 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 raw_popular = [p for p in raw_popular if not is_nsfw_item(p)]
                 raw_latest = [l for l in raw_latest if not is_nsfw_item(l)]
 
-            popular = [format_home_item(p) for p in raw_popular]
-            latest = [format_home_item(l) for l in raw_latest]
+            popular = [format_home_item(p, base_url=api.base_url) for p in raw_popular]
+            latest = [format_home_item(l, base_url=api.base_url) for l in raw_latest]
 
             return {
                 "popular": popular,
@@ -470,7 +470,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
             if is_sfw:
                 raw_items = [it for it in raw_items if not is_nsfw_item(it)]
 
-            results = [format_search_item(it) for it in raw_items]
+            results = [format_search_item(it, base_url=api.base_url) for it in raw_items]
             current_p = meta.get("page") or meta.get("currentPage") or page
             last_p = meta.get("lastPage") or meta.get("last_page") or page
 
@@ -530,7 +530,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 raw_items = [it for it in raw_items if not is_nsfw_item(it)]
 
             return {
-                "results": [format_search_item(it) for it in raw_items],
+                "results": [format_search_item(it, base_url=api.base_url) for it in raw_items],
                 "pagination": {
                     "current_page": meta.get("page") or page,
                     "last_page": meta.get("lastPage") or page
@@ -601,7 +601,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 raw_items = [it for it in raw_items if not is_nsfw_item(it)]
 
             return {
-                "results": [format_search_item(it) for it in raw_items],
+                "results": [format_search_item(it, base_url=api.base_url) for it in raw_items],
                 "pagination": {
                     "current_page": meta.get("page") or page,
                     "last_page": meta.get("lastPage") or page
@@ -633,7 +633,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
             for img in chapter_data.get("images", []):
                 raw_url = img.get("url")
                 if raw_url:
-                    img["url"] = proxy_image_url(raw_url)
+                    img["url"] = proxy_image_url(raw_url, base_url=api.base_url)
             return chapter_data
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to fetch chapter images: {str(e)}")
@@ -656,7 +656,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_manga_collection_details(id: str):
         """Proxies public user-created collections from Comix and returns structured collection metadata and mapped manga items."""
-        api = ComixAPI("")
+        api = ComixAPI("", base_url=resolve_mirror_base(id))
         try:
             collection_meta = api.get_collection(id)
             if not collection_meta:
@@ -690,7 +690,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                     "id": cid,
                     "slug": slug or cid,
                     "title": it.get("title", ""),
-                    "img": proxy_image_url(img_url) if img_url else "",
+                    "img": proxy_image_url(img_url, base_url=api.base_url) if img_url else "",
                     "chapter": ch_str,
                     "status": it.get("status") or "releasing",
                     "score": score,
@@ -736,7 +736,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
             if sfw and is_nsfw_item(meta):
                 raise HTTPException(status_code=404, detail="Manga is classified as NSFW/mature and filtered out.")
 
-            cover_url = proxy_image_url(get_item_image_url(meta))
+            cover_url = proxy_image_url(get_item_image_url(meta), base_url=api.base_url)
             groups = api.get_manga_groups()
             scan_groups = [
                 {
@@ -985,7 +985,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_collection(collection_id: str):
         """Retrieve all comics inside a curated reading list or user collection."""
-        api = ComixAPI("")
+        api = ComixAPI("", base_url=resolve_mirror_base(collection_id))
         try:
             items = api.get_collection_items(collection_id)
             if not items:

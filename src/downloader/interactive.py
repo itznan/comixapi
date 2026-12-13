@@ -23,7 +23,7 @@ class InteractiveSearchMixin:
         downloader_options: dict = None
     ):
         """Search Comix titles with optional filters and interactive selection."""
-        api = ComixAPI("")
+        api = ComixAPI("", base_url=(downloader_options or {}).get("base_url"))
         try:
             query_desc = f"'{keyword}'" if keyword else "all titles"
             filter_descs = []
@@ -96,7 +96,7 @@ class InteractiveSearchMixin:
         downloader_options: dict = None
     ):
         """Fetch and display trending/top titles on Comix with interactive or automatic download."""
-        api = ComixAPI("")
+        api = ComixAPI("", base_url=(downloader_options or {}).get("base_url"))
         try:
             period_str = "Today" if days == 1 else f"Past {days} Days"
             type_label = "Trending" if trend_type == "trending" else "Most Followed"

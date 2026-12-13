@@ -8,13 +8,14 @@ import xml.etree.ElementTree as ET
 from xml.dom import minidom
 from pathlib import Path
 import urllib.request
-from .config import USER_AGENT, BASE_URL
+from .config import USER_AGENT, BASE_URL, resolve_mirror_base
 
 
 def generate_comic_info_xml(
     manga_metadata: dict,
     chapter: dict = None,
-    page_count: int = 0
+    page_count: int = 0,
+    base_url: str = BASE_URL
 ) -> str:
     """Generate standard ComicInfo.xml metadata string for CBZ/archives and media servers."""
     root = ET.Element("ComicInfo")
@@ -86,7 +87,7 @@ def generate_comic_info_xml(
     # Web URL
     url_slug = manga_metadata.get("url") or f"/title/{manga_metadata.get('hid', '')}"
     web_elem = ET.SubElement(root, "Web")
-    web_elem.text = f"{BASE_URL}{url_slug}"
+    web_elem.text = f"{base_url.rstrip('/')}{url_slug}"
 
     # Community Rating
     rated_avg = manga_metadata.get("ratedAvg") or manga_metadata.get("ratedScore")
@@ -168,10 +169,11 @@ def save_comic_info_xml(
     manga_metadata: dict,
     out_path: Path,
     chapter: dict = None,
-    page_count: int = 0
+    page_count: int = 0,
+    base_url: str = BASE_URL
 ) -> Path:
     """Generate and write standard ComicInfo.xml to file or directory."""
-    xml_content = generate_comic_info_xml(manga_metadata, chapter=chapter, page_count=page_count)
+    xml_content = generate_comic_info_xml(manga_metadata, chapter=chapter, page_count=page_count, base_url=base_url)
     out_path = Path(out_path)
     if out_path.is_dir() or not out_path.name.lower().endswith(".xml"):
         out_path.mkdir(parents=True, exist_ok=True)
@@ -184,7 +186,7 @@ def save_comic_info_xml(
     return out_file
 
 
-def download_cover(poster_source, save_path: Path) -> bool:
+def download_cover(poster_source, save_path: Path, base_url: str = BASE_URL) -> bool:
     """Download official high-res cover poster image to disk."""
     if not poster_source:
         return False
@@ -204,7 +206,7 @@ def download_cover(poster_source, save_path: Path) -> bool:
         return False
 
     if poster_url.startswith("/"):
-        poster_url = f"{BASE_URL}{poster_url}"
+        poster_url = f"{base_url.rstrip('/')}{poster_url}"
 
     save_path = Path(save_path)
     if save_path.is_dir() or not save_path.suffix:
@@ -219,7 +221,7 @@ def download_cover(poster_source, save_path: Path) -> bool:
 
     headers = {
         "User-Agent": USER_AGENT,
-        "Referer": BASE_URL
+        "Referer": resolve_mirror_base(poster_url, fallback=base_url) or base_url.rstrip("/")
     }
     try:
         req = urllib.request.Request(poster_url, headers=headers)

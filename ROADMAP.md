@@ -8,7 +8,7 @@ A curated roadmap of implemented capabilities, architectural enhancements, and f
 
 ### ✅ Completed & Shipped
 
-- [x] **Client Security & Dynamic VM Emulation**: Embedded Node.js IPC bridge (`comix_signer.js`) for signature generation and `x-enc` response decryption against `https://comix.li/`.
+- [x] **Client Security & Dynamic VM Emulation**: Embedded Node.js IPC bridge (`comix_signer.js`) for signature generation and `x-enc` response decryption against `comix.li`, `comix.st`, and `comix.ws`.
 - [x] **Single-Link & Chapter Downloader**: Resilient multithreaded image downloader with `aria2c` acceleration and automatic deduplication.
 - [x] **Multi-Format Export (PDF, CBZ, EPUB)**: Support for PDF compilation, raw archive `.cbz` packaging, and standard `.epub` generation with embedded `ComicInfo.xml` and cover art.
 - [x] **Curated Community Collections (`/collections`)**: Browse and batch-download curated community reading lists and staff picks with paginated item mappings.

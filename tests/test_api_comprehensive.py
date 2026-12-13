@@ -200,6 +200,37 @@ def test_http_get_sends_user_supplied_netscape_cookies_only_to_base_host(tmp_pat
         assert "Cookie" not in req_other.headers
 
 
+def test_mirror_domains_base_url_and_cookies(tmp_path, monkeypatch):
+    """Verify comix.li, comix.st, and comix.ws work via URL detection, base_url arg, and COMIX_BASE_URL."""
+    cookie_file = tmp_path / "mirrors.txt"
+    cookie_file.write_text(
+        "comix.li\tFALSE\t/\tTRUE\t1900000000\tsession\tli-sess\n"
+        ".comix.st\tTRUE\t/\tTRUE\t1900000000\tsession\tst-sess\n"
+        ".comix.ws\tTRUE\t/\tTRUE\t1900000000\tsession\tws-sess\n",
+        encoding="utf-8",
+    )
+
+    mock_resp = MagicMock()
+    mock_resp.read.return_value = b'{"ok": true}'
+    mock_resp.__enter__.return_value = mock_resp
+    mock_resp.__exit__.return_value = None
+
+    for domain, expected_cookie in [("comix.li", "session=li-sess"), ("comix.st", "session=st-sess"), ("comix.ws", "session=ws-sess")]:
+        api = ComixAPI(f"https://{domain}/title/emqg8-solo-leveling", cookies=cookie_file)
+        assert api.base_url == f"https://{domain}"
+        assert api.api_base == f"https://{domain}/api/v1"
+        with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+            api._http_get(f"https://{domain}/api/v1/user/history", is_json=True)
+            req = mock_open.call_args[0][0]
+            assert req.headers.get("Cookie") == expected_cookie
+            assert req.headers.get("Referer") == f"https://{domain}"
+
+    monkeypatch.setenv("COMIX_BASE_URL", "comix.ws")
+    env_api = ComixAPI("")
+    assert env_api.base_url == "https://comix.ws"
+    assert env_api.api_base == "https://comix.ws/api/v1"
+
+
 def test_http_get_returns_base64_for_x_enc_binary():
     """Verify _http_get preserves binary encrypted responses with x-enc header."""
     api = ComixAPI("")

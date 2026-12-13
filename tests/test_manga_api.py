@@ -26,13 +26,14 @@ def test_image_proxy_success():
     mock_resp.__exit__.return_value = None
 
     with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
-        resp = client.get("/api/image?url=https://comix.li/images/covers/test.jpg")
-        assert resp.status_code == 200
-        assert resp.content == dummy_image_bytes
-        assert resp.headers["content-type"] == "image/jpeg"
-        assert resp.headers["access-control-allow-origin"] == "*"
-        assert resp.headers["cross-origin-resource-policy"] == "cross-origin"
-        assert mock_open.call_args[0][0].headers.get("Referer") == "https://comix.li"
+        for domain in ("comix.li", "comix.st", "comix.ws"):
+            resp = client.get(f"/api/image?url=https://{domain}/images/covers/test.jpg")
+            assert resp.status_code == 200
+            assert resp.content == dummy_image_bytes
+            assert resp.headers["content-type"] == "image/jpeg"
+            assert resp.headers["access-control-allow-origin"] == "*"
+            assert resp.headers["cross-origin-resource-policy"] == "cross-origin"
+            assert mock_open.call_args[0][0].headers.get("Referer") == f"https://{domain}"
 
     with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
         resp_cdn = client.get("/api/image?url=https://cdn.example.site/page1.webp")
