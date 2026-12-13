@@ -2,7 +2,6 @@
 Interactive search, trending discovery, and terminal prompt workflows for the downloader.
 """
 
-from ..cookies import find_default_cookies, parse_cookie_file
 from ..utils import print_manga_table, parse_chapter_spec
 from ..api import ComixAPI
 
@@ -21,13 +20,10 @@ class InteractiveSearchMixin:
         genres: list = None,
         demographics: list = None,
         interactive: bool = True,
-        cookie_file: str = None,
         downloader_options: dict = None
     ):
-        """Search Comix.to titles with optional filters and interactive selection."""
-        c_file = cookie_file or find_default_cookies()
-        c_header = parse_cookie_file(c_file) if c_file else ""
-        api = ComixAPI("", cookie_header=c_header)
+        """Search Comix titles with optional filters and interactive selection."""
+        api = ComixAPI("")
         try:
             query_desc = f"'{keyword}'" if keyword else "all titles"
             filter_descs = []
@@ -43,7 +39,7 @@ class InteractiveSearchMixin:
                 filter_descs.append(f"sort={sort}")
             filter_str = f" [{', '.join(filter_descs)}]" if filter_descs else ""
 
-            print(f"[*] Searching Comix.to for {query_desc}{filter_str}...")
+            print(f"[*] Searching Comix for {query_desc}{filter_str}...")
             results = api.search_titles(
                 keyword=keyword,
                 limit=limit,
@@ -73,7 +69,6 @@ class InteractiveSearchMixin:
                     print(f"\n[*] Selected: {selected.get('title')} ({title_url})")
 
                     opts = downloader_options.copy() if downloader_options else {}
-                    opts["cookie_file"] = c_file
                     chapter_range = opts.pop("chapter_range", None)
                     if not chapter_range:
                         ch_choice = input("\n[?] Enter chapters to download (e.g. 'all', '1-5', 'latest', '10+') [default: all]: ").strip()
@@ -98,13 +93,10 @@ class InteractiveSearchMixin:
         limit: int = 10,
         interactive: bool = True,
         auto_download: bool = False,
-        cookie_file: str = None,
         downloader_options: dict = None
     ):
-        """Fetch and display trending/top titles on Comix.to with interactive or automatic download."""
-        c_file = cookie_file or find_default_cookies()
-        c_header = parse_cookie_file(c_file) if c_file else ""
-        api = ComixAPI("", cookie_header=c_header)
+        """Fetch and display trending/top titles on Comix with interactive or automatic download."""
+        api = ComixAPI("")
         try:
             period_str = "Today" if days == 1 else f"Past {days} Days"
             type_label = "Trending" if trend_type == "trending" else "Most Followed"
@@ -115,13 +107,12 @@ class InteractiveSearchMixin:
                 print(f"[!] No {trend_type} titles found.")
                 return None
 
-            print_manga_table(results, title=f"🔥 Comix.to {type_label} ({period_str})")
+            print_manga_table(results, title=f"🔥 Comix {type_label} ({period_str})")
 
             # Handle automatic download mode
             if auto_download:
                 print(f"\n[*] Auto-download enabled: downloading top {len(results)} {type_label.lower()} titles...")
                 opts = downloader_options.copy() if downloader_options else {}
-                opts["cookie_file"] = c_file
                 chapter_range = opts.pop("chapter_range", None) or "all"
                 for idx, selected in enumerate(results, 1):
                     title_url = selected.get("url") or f"/title/{selected.get('hid')}"
@@ -157,7 +148,6 @@ class InteractiveSearchMixin:
                     continue
 
                 opts = downloader_options.copy() if downloader_options else {}
-                opts["cookie_file"] = c_file
                 chapter_range = opts.pop("chapter_range", None)
                 if not chapter_range:
                     ch_choice = input("\n[?] Enter chapters to download (e.g. 'all', '1-5', 'latest', '10+') [default: all]: ").strip()

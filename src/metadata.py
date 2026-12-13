@@ -1,5 +1,5 @@
 """
-Metadata generation (ComicInfo.xml) and cover image management for Comix.to downloads.
+Metadata generation (ComicInfo.xml) and cover image management for Comix downloads.
 Compatible with Komga, Kavita, Tachiyomi, Mihon, and modern comic readers.
 """
 

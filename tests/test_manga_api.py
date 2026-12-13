@@ -14,7 +14,7 @@ client = TestClient(app)
 
 
 # -------------------------------------------------------------
-# 1. Image Proxy Tests (Bypass CORS & CORP)
+# 1. Image Proxy Tests (CORS & CORP)
 # -------------------------------------------------------------
 def test_image_proxy_success():
     """Verify that /api/image proxies images with permissive CORS & CORP headers."""
@@ -25,13 +25,19 @@ def test_image_proxy_success():
     mock_resp.__enter__.return_value = mock_resp
     mock_resp.__exit__.return_value = None
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
-        resp = client.get("/api/image?url=https://static.comix.to/test/image.jpg")
+    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+        resp = client.get("/api/image?url=https://comix.li/images/covers/test.jpg")
         assert resp.status_code == 200
         assert resp.content == dummy_image_bytes
         assert resp.headers["content-type"] == "image/jpeg"
         assert resp.headers["access-control-allow-origin"] == "*"
         assert resp.headers["cross-origin-resource-policy"] == "cross-origin"
+        assert mock_open.call_args[0][0].headers.get("Referer") == "https://comix.li"
+
+    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+        resp_cdn = client.get("/api/image?url=https://cdn.example.site/page1.webp")
+        assert resp_cdn.status_code == 200
+        assert "Referer" not in mock_open.call_args[0][0].headers
 
 
 def test_image_proxy_invalid_url():
@@ -51,7 +57,7 @@ def test_manga_home():
             "hid": "n8we",
             "slug": "the-chick-class-hunter-is-filial",
             "title": "The Chick-Class Hunter is Filial!",
-            "poster": {"large": "https://static.comix.to/poster1.jpg"},
+            "poster": {"large": "https://comix.li/images/covers/poster1.jpg"},
             "latest_chapter": {"number": 58},
             "genres": [{"name": "Action"}, {"name": "Fantasy"}]
         }
@@ -59,9 +65,9 @@ def test_manga_home():
     mock_latest = [
         {
             "hid": "sl1",
-            "slug": "solo-leveling",
             "title": "Solo Leveling",
-            "poster": "https://static.comix.to/poster2.jpg",
+            "url": "/title/sl1-solo-leveling",
+            "poster": "/images/covers/poster2.jpg",
             "latest_chapter": {"number": 179},
             "genres": [{"name": "Action"}]
         }
@@ -84,6 +90,7 @@ def test_manga_home():
 
         lat_item = data["latest"][0]
         assert lat_item["id"] == "sl1-solo-leveling"
+        assert lat_item["cover"] == "/api/image?url=https://comix.li/images/covers/poster2.jpg"
         assert lat_item["chapter"] == "Ch.179"
 
 
@@ -120,7 +127,7 @@ def test_manga_search_advanced():
             "hid": "abc",
             "slug": "demon-slayer",
             "title": "Demon Slayer",
-            "img": "https://static.comix.to/img.jpg",
+            "img": "https://comix.li/images/covers/img.jpg",
             "status": 1,
             "score": 9.5,
             "type": "manga"
@@ -153,7 +160,7 @@ def test_comic_details_success():
         "hid": "n8we",
         "slug": "the-chick-class-hunter",
         "title": "The Chick-Class Hunter",
-        "poster": {"large": "https://static.comix.to/cover.jpg"},
+        "poster": {"large": "https://comix.li/images/covers/cover.jpg"},
         "demographic": {"name": "Shounen"},
         "authors": [{"name": "John Doe"}],
         "artists": [{"name": "Jane Smith"}],
@@ -238,8 +245,8 @@ def test_read_chapter_images():
         "chapterId": "8295088",
         "total_images": 2,
         "images": [
-            {"url": "https://cdn.comix.to/img1.webp", "width": 800, "height": 1200},
-            {"url": "https://cdn.comix.to/img2.webp", "width": 800, "height": 1200}
+            {"url": "https://cdn.comix.li/img1.webp", "width": 800, "height": 1200},
+            {"url": "https://cdn.comix.li/img2.webp", "width": 800, "height": 1200}
         ]
     }
     with patch.object(ComixAPI, "bootstrap"), \
@@ -279,7 +286,7 @@ def test_manga_collection_endpoint():
             "hid": "55kym",
             "slug": "villainess-sword",
             "title": "Villainess with a Sword",
-            "img": "https://static.comix.to/sword.jpg",
+            "img": "https://comix.li/images/covers/sword.jpg",
             "latest_chapter": {"number": 60},
             "status": "releasing",
             "score": 7.2,

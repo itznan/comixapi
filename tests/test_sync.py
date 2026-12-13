@@ -2,20 +2,13 @@ import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-import pytest
 
 from src.api.client import ComixAPI
 from src.downloader.core import ComixDownloader
 
 
-def test_get_following_titles_requires_cookies():
-    api = ComixAPI("", cookie_header="")
-    with pytest.raises(RuntimeError, match="Session cookies required"):
-        api.get_following_titles()
-
-
 def test_get_following_titles_pagination_and_folder_filtering():
-    api = ComixAPI("", cookie_header="auth=123")
+    api = ComixAPI("")
     api.bridge = MagicMock()
     api.bridge.sign.side_effect = lambda url_path, params=None, **kw: {**(params or {}), "token": "signed"}
 
@@ -55,7 +48,7 @@ def test_get_following_titles_pagination_and_folder_filtering():
 
 
 def test_get_user_history_normalization():
-    api = ComixAPI("", cookie_header="auth=123")
+    api = ComixAPI("")
     api.bridge = MagicMock()
     api.bridge.sign.return_value = {"token": "signed"}
 
@@ -78,7 +71,7 @@ def test_get_user_history_normalization():
 
 
 def test_export_user_bookmarks_formats():
-    api = ComixAPI("", cookie_header="auth=123")
+    api = ComixAPI("")
     api.bridge = MagicMock()
     api.bridge.sign.return_value = {"token": "signed"}
 
@@ -151,16 +144,13 @@ def test_sync_library_dry_run_and_skipping(tmp_path):
         {"number": 4, "hid": "c4"},
     ]
 
-    with patch("src.downloader.sync.find_default_cookies", return_value="fake_cookies.txt"), \
-         patch("src.downloader.sync.parse_cookie_file", return_value="auth=123"), \
-         patch.object(ComixAPI, "get_following_titles", return_value=mock_following), \
+    with patch.object(ComixAPI, "get_following_titles", return_value=mock_following), \
          patch.object(ComixAPI, "bootstrap"), \
          patch.object(ComixAPI, "fetch_all_chapters", return_value=raw_chapters), \
          patch.object(ComixDownloader, "download_chapter", return_value=Path("dummy.pdf")) as mock_download:
 
         # 1. Dry run: should not call download_chapter
         ComixDownloader.sync_library(
-            cookie_file="fake_cookies.txt",
             downloader_options={"output_dir": str(tmp_path)},
             dry_run=True
         )
@@ -168,7 +158,6 @@ def test_sync_library_dry_run_and_skipping(tmp_path):
 
         # 2. Real sync: should only download Ch 3 and Ch 4 (since Ch 1 and 2 already exist)
         ComixDownloader.sync_library(
-            cookie_file="fake_cookies.txt",
             downloader_options={"output_dir": str(tmp_path)},
             dry_run=False
         )
@@ -194,9 +183,7 @@ def test_sync_library_unread_only(tmp_path):
         {"number": 12, "hid": "c12"},
     ]
 
-    with patch("src.downloader.sync.find_default_cookies", return_value="fake_cookies.txt"), \
-         patch("src.downloader.sync.parse_cookie_file", return_value="auth=123"), \
-         patch.object(ComixAPI, "get_following_titles", return_value=mock_following), \
+    with patch.object(ComixAPI, "get_following_titles", return_value=mock_following), \
          patch.object(ComixAPI, "bootstrap"), \
          patch.object(ComixAPI, "fetch_all_chapters", return_value=raw_chapters), \
          patch.object(ComixDownloader, "download_chapter", return_value=Path("dummy.pdf")) as mock_download:
@@ -204,7 +191,6 @@ def test_sync_library_unread_only(tmp_path):
         # With unread_only=True, only chapters > 10 should be downloaded (Ch 11 and 12)
         ComixDownloader.sync_library(
             unread_only=True,
-            cookie_file="fake_cookies.txt",
             downloader_options={"output_dir": str(tmp_path)}
         )
         assert mock_download.call_count == 2
@@ -217,8 +203,6 @@ def test_list_history_non_interactive():
         {"title": "Nano Machine", "hid": "nano-machine", "lastReadChapter": 200, "latestChapter": 220}
     ]
 
-    with patch("src.downloader.sync.find_default_cookies", return_value="fake_cookies.txt"), \
-         patch("src.downloader.sync.parse_cookie_file", return_value="auth=123"), \
-         patch.object(ComixAPI, "get_user_history", return_value=mock_history):
-        results = ComixDownloader.list_history(interactive=False, cookie_file="fake_cookies.txt")
+    with patch.object(ComixAPI, "get_user_history", return_value=mock_history):
+        results = ComixDownloader.list_history(interactive=False)
         assert results == mock_history

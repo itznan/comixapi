@@ -25,12 +25,6 @@ downloads/
 *.epub
 comix_bookmarks_*
 
-# Sensitive credentials & cookies
-*.cookies.txt
-*_cookies.txt
-*cookies*.txt
-cookies.txt
-
 # Node & frontend
 node_modules/
 npm-debug.log*

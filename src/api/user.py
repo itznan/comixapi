@@ -41,9 +41,6 @@ class UserMixin:
 
     def get_following_titles(self, folder: str | int = None, limit_per_page: int = 50) -> list:
         """Fetch all bookmarked/followed titles in the user's account with automatic pagination."""
-        if not self.cookie_header:
-            raise RuntimeError("Session cookies required for fetching followed titles. Please provide comix.to_cookies.txt.")
-
         if not self.bridge:
             self.bootstrap()
 
@@ -104,9 +101,6 @@ class UserMixin:
 
     def get_user_history(self, page: int = 1, limit: int = 50) -> list:
         """Fetch reading history from the user's account with normalized comic & chapter data."""
-        if not self.cookie_header:
-            raise RuntimeError("Session cookies required for fetching user history. Please provide comix.to_cookies.txt.")
-
         if not self.bridge:
             self.bootstrap()
 
@@ -149,7 +143,7 @@ class UserMixin:
         lines = [
             '<?xml version="1.0" encoding="UTF-8" ?>',
             '<!--',
-            ' Created by Comix.to Downloader Bookmark Exporter',
+            ' Created by Comix Downloader Bookmark Exporter',
             ' Program: MyAnimeList Manga List Export',
             '-->',
             '<myanimelist>',
@@ -228,9 +222,6 @@ class UserMixin:
 
     def export_user_bookmarks(self, format_type: str = "mal") -> str:
         """Export user bookmarks/reading list to MAL, AniList, CSV, or JSON format."""
-        if not self.cookie_header:
-            raise RuntimeError("Session cookies required for exporting bookmarks. Please provide comix.to_cookies.txt.")
-
         if not self.bridge:
             self.bootstrap()
 

@@ -15,7 +15,7 @@ from src.utils import print_groups_table
 
 
 def test_get_manga_groups_with_mock():
-    api = ComixAPI("https://comix.to/title/emqg8-solo-leveling")
+    api = ComixAPI("https://comix.li/title/emqg8-solo-leveling")
     # Mock bridge and http_get
     api.bridge = MagicMock()
     api.bridge.sign.return_value = {"_": "mock_sig"}
@@ -51,7 +51,7 @@ def test_get_manga_groups_slug_sanitization():
 
 
 def test_list_groups_downloader():
-    downloader = ComixDownloader("https://comix.to/title/emqg8-solo-leveling")
+    downloader = ComixDownloader("https://comix.li/title/emqg8-solo-leveling")
     downloader.api.bootstrap = MagicMock()
     downloader.api.close = MagicMock()
     downloader.api.get_manga_groups = MagicMock(return_value=[

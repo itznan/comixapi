@@ -127,7 +127,7 @@ def test_build_epub_from_urls(tmp_path):
 
 def test_downloader_cbz_integration(tmp_path):
     downloader = ComixDownloader(
-        target_url="https://comix.to/title/test-manga",
+        target_url="https://comix.li/title/test-manga",
         output_dir=str(tmp_path),
         export_format="cbz"
     )

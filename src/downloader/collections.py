@@ -3,7 +3,6 @@ Curated collection downloader: batch-download every series in a user's collectio
 """
 
 from pathlib import Path
-from ..cookies import find_default_cookies, parse_cookie_file
 from ..utils import sanitize_filename, print_manga_table, parse_chapter_spec
 from ..api import ComixAPI
 
@@ -16,14 +15,11 @@ class CollectionDownloaderMixin:
         cls,
         collection_target: str,
         interactive: bool = True,
-        cookie_file: str = None,
         downloader_options: dict = None,
         dry_run: bool = False
     ):
-        """Batch-download or interactively select titles from a Comix.to curated collection."""
-        c_file = cookie_file or find_default_cookies()
-        c_header = parse_cookie_file(c_file) if c_file else ""
-        api = ComixAPI("", cookie_header=c_header)
+        """Batch-download or interactively select titles from a Comix curated collection."""
+        api = ComixAPI("")
 
         try:
             cid = api.parse_collection_id(collection_target)
@@ -31,7 +27,7 @@ class CollectionDownloaderMixin:
                 print(f"[!] Invalid collection identifier: '{collection_target}'")
                 return None
 
-            print(f"[*] Fetching collection #{cid} from Comix.to...")
+            print(f"[*] Fetching collection #{cid} from Comix...")
             col_meta = api.get_collection(cid)
             col_name = col_meta.get("name") or col_meta.get("title") or f"Collection #{cid}"
             col_desc = col_meta.get("description") or ""
@@ -98,7 +94,6 @@ class CollectionDownloaderMixin:
 
                 opts = base_opts.copy()
                 opts["output_dir"] = manga_out_dir
-                opts["cookie_file"] = c_file
 
                 downloader = cls(target_url=url, **opts)
                 try:

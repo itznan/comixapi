@@ -29,7 +29,7 @@ class CollectionMixin:
         # Strip query parameters or URL anchors
         target = target.split("?")[0].split("#")[0]
 
-        # Comix.to collection slugs are formatted as <id>-<slug>, e.g. 123-top-10-manhwa
+        # Comix collection slugs are formatted as <id>-<slug>, e.g. 123-top-10-manhwa
         id_part = target.split("-")[0]
         return id_part or target
 
@@ -50,7 +50,7 @@ class CollectionMixin:
             encrypted = self._http_get(
                 full_url,
                 is_json=True,
-                extra_headers={"Referer": f"{BASE_URL}/collection/{cid}"}
+                extra_headers={"Referer": f"{BASE_URL}/collections/{cid}"}
             )
             decrypted = self.bridge.decrypt(url_path, encrypted)
             if isinstance(decrypted, dict):
@@ -84,7 +84,7 @@ class CollectionMixin:
             encrypted = self._http_get(
                 full_url,
                 is_json=True,
-                extra_headers={"Referer": f"{BASE_URL}/collection/{cid}"}
+                extra_headers={"Referer": f"{BASE_URL}/collections/{cid}"}
             )
             decrypted = self.bridge.decrypt(url_path, encrypted)
             raw_items = self._extract_items(decrypted)

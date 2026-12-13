@@ -1,10 +1,9 @@
 """
-Core Comix.to download orchestration: chapter filtering, deduplication, PDF/CBZ/EPUB creation, and volume merging.
+Core Comix download orchestration: chapter filtering, deduplication, PDF/CBZ/EPUB creation, and volume merging.
 """
 
 from pathlib import Path
 from ..api import ComixAPI
-from ..cookies import find_default_cookies, parse_cookie_file
 from ..utils import sanitize_filename, parse_chapter_spec, print_groups_table
 from ..pdf import build_pdf_from_urls, merge_pdf_files, build_cbz_from_urls, merge_cbz_files, build_epub_from_urls
 from ..metadata import save_comic_info_xml, download_cover, generate_comic_info_xml
@@ -14,10 +13,10 @@ from .collections import CollectionDownloaderMixin
 
 
 class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMixin):
-    """Orchestrates chapter discovery, image downloading, and multi-format document compilation for Comix.to."""
+    """Orchestrates chapter discovery, image downloading, and multi-format document compilation for Comix."""
 
     def __init__(self, target_url: str = "", output_dir: str = None,
-                 cookie_file: str = None, concurrency: int = 8,
+                 concurrency: int = 8,
                  preferred_group: str = None, lang: str = "en",
                  merge_all: bool = False, keep_images: bool = False,
                  use_aria2: bool = None, from_here: bool = False,
@@ -25,8 +24,6 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
                  generate_comicinfo: bool = True, export_format: str = "pdf"):
         self.target_url = target_url
         self.output_dir = Path(output_dir) if output_dir else None
-        self.cookie_file = cookie_file or find_default_cookies()
-        self.cookie_header = parse_cookie_file(self.cookie_file) if self.cookie_file else ""
         self.concurrency = concurrency
         self.preferred_group = preferred_group
         self.lang = lang
@@ -41,7 +38,7 @@ class ComixDownloader(InteractiveSearchMixin, SyncMixin, CollectionDownloaderMix
         fmt = (export_format or "pdf").strip().lower()
         self.export_format = fmt if fmt in ("pdf", "cbz", "epub", "both") else "pdf"
 
-        self.api = ComixAPI(self.target_url, self.cookie_header)
+        self.api = ComixAPI(self.target_url)
 
     def filter_and_deduplicate(self, chapters: list, chapter_range_spec: str = None) -> list:
         """Filter chapters by language/group, handle direct chapter targeting and --from-here, and pick best version per chapter number."""

@@ -1,7 +1,7 @@
 """
 FastAPI application for ComixAPI featuring interactive Swagger UI (/docs) and ReDoc (/redoc).
 Provides REST endpoints for search, discovery, metadata, collections, user library, and document downloads,
-with CORS & CORP bypassing image proxy and SFW content filtering.
+with a CORS & CORP enabled image proxy and SFW content filtering.
 """
 
 from typing import Optional, List
@@ -16,23 +16,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 try:
+    from . import __version__ as APP_VERSION
     from .config import USER_AGENT, BASE_URL
     from .api import ComixAPI
     from .downloader import ComixDownloader
-    from .cookies import find_default_cookies, parse_cookie_file, resolve_cookies, test_cookies
     from .pdf import is_aria2c_available
 except (ImportError, ValueError):
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from src import __version__ as APP_VERSION
     from src.config import USER_AGENT, BASE_URL
     from src.api import ComixAPI
     from src.downloader import ComixDownloader
-    from src.cookies import find_default_cookies, parse_cookie_file, resolve_cookies, test_cookies
     from src.pdf import is_aria2c_available
 
 
 def proxy_image_url(url: Optional[str]) -> Optional[str]:
-    """Wrap image URL into local CORS & CORP bypassing proxy endpoint."""
+    """Wrap image URL into local CORS & CORP image proxy endpoint."""
     if not url:
         return None
     url_str = str(url).strip()
@@ -40,7 +40,21 @@ def proxy_image_url(url: Optional[str]) -> Optional[str]:
         return None
     if url_str.startswith("/api/image?url="):
         return url_str
+    if url_str.startswith("/"):
+        url_str = f"{BASE_URL}{url_str}"
     return f"/api/image?url={url_str}"
+
+
+def _extract_item_slug_id(item: dict) -> str:
+    """Resolve canonical hid-slug identifier (falling back safely from url or hid before numeric id)."""
+    hid = item.get("hid", "")
+    slug = item.get("slug", "")
+    if hid and slug:
+        return f"{hid}-{slug}"
+    item_url = item.get("url") or ""
+    if "/title/" in item_url:
+        return item_url.split("/title/", 1)[1].strip("/")
+    return str(hid or slug or item.get("id") or "")
 
 
 def get_item_image_url(item: dict) -> Optional[str]:
@@ -98,11 +112,9 @@ def is_nsfw_item(item: dict) -> bool:
 
 def format_home_item(item: dict) -> dict:
     """Format manga item for /api/manga/home response."""
-    hid = item.get("hid", "")
-    slug = item.get("slug", "")
-    item_id = f"{hid}-{slug}" if (hid and slug) else str(item.get("id") or hid or slug)
+    item_id = _extract_item_slug_id(item)
 
-    latest_ch = item.get("latest_chapter") or item.get("chapter") or ""
+    latest_ch = item.get("latest_chapter") or item.get("latestChapter") or item.get("chapter") or ""
     if isinstance(latest_ch, dict):
         ch_num = latest_ch.get("number") or latest_ch.get("name") or ""
         chapter_str = f"Ch.{ch_num}" if ch_num != "" else ""
@@ -136,11 +148,13 @@ def format_home_item(item: dict) -> dict:
 
 def format_search_item(item: dict) -> dict:
     """Format manga item for /api/manga/search, /browse, and /filter response."""
-    hid = item.get("hid", "")
-    slug = item.get("slug", "")
-    item_id = f"{hid}-{slug}" if (hid and slug) else str(item.get("id") or hid or slug)
+    item_id = _extract_item_slug_id(item)
 
-    score_val = item.get("score") or item.get("rating")
+    score_val = item.get("score")
+    if score_val is None:
+        score_val = item.get("rating")
+    if score_val is None:
+        score_val = item.get("ratedScore") or item.get("ratedAvg")
     try:
         score = float(score_val) if score_val is not None else 0.0
     except (ValueError, TypeError):
@@ -157,7 +171,7 @@ def format_search_item(item: dict) -> dict:
 
 
 def raise_upstream_error(e: Exception, context: str = "") -> None:
-    """Normalize upstream HTTP and Cloudflare errors with appropriate status codes and actionable advice."""
+    """Normalize upstream HTTP errors with appropriate status codes."""
     if isinstance(e, HTTPException):
         raise e
 
@@ -167,37 +181,29 @@ def raise_upstream_error(e: Exception, context: str = "") -> None:
             if err.code == 403:
                 raise HTTPException(
                     status_code=403,
-                    detail=(
-                        "Comix.to returned 403 Forbidden (Cloudflare challenge active or cookies expired). "
-                        "Please update your cookies in 'comix.to_cookies.txt', set the COOKIE_FILE / COMIX_COOKIE env var, "
-                        "or run 'python -m src.cookies' to inspect connectivity."
-                    )
+                    detail="Comix returned 403 Forbidden."
                 )
             if err.code == 404:
                 raise HTTPException(
                     status_code=404,
-                    detail=f"{context} not found on Comix.to." if context else "Resource not found on Comix.to."
+                    detail=f"{context} not found on Comix." if context else "Resource not found on Comix."
                 )
             raise HTTPException(
                 status_code=err.code,
-                detail=f"Upstream Comix.to error ({err.code}): {err.reason}"
+                detail=f"Upstream Comix error ({err.code}): {err.reason}"
             )
         err = getattr(err, "__cause__", None) or getattr(err, "__context__", None)
 
     err_str = str(e).lower()
-    if "403" in err_str or "forbidden" in err_str or "cloudflare" in err_str:
+    if "403" in err_str or "forbidden" in err_str:
         raise HTTPException(
             status_code=403,
-            detail=(
-                "Comix.to returned 403 Forbidden (Cloudflare protection active or cookies expired). "
-                "Please update your cookies in 'comix.to_cookies.txt' or set the COOKIE_FILE / COMIX_COOKIE env var. "
-                "Run 'python -m src.cookies' to inspect connectivity."
-            )
+            detail="Comix returned 403 Forbidden."
         )
     if "not found" in err_str or "404" in err_str:
         raise HTTPException(
             status_code=404,
-            detail=f"{context} not found on Comix.to." if context else "Resource not found on Comix.to."
+            detail=f"{context} not found on Comix." if context else "Resource not found on Comix."
         )
 
     raise HTTPException(status_code=500, detail=f"{context}: {str(e)}" if context else str(e))
@@ -212,7 +218,7 @@ def create_app() -> FastAPI:
 
 Welcome to the interactive **Swagger UI** for **ComixAPI**!
 This RESTful service acts as a complete wrapper and CORS proxy for the Comix manga platform:
-* **🛡️ Bypass CORS & CORP**: All manga pages and cover images are proxied through `/api/image` to render seamlessly in `<img>` tags.
+* **🖼️ CORS Image Proxy**: All manga pages and cover images are proxied through `/api/image` with permissive CORS & CORP headers to render seamlessly in `<img>` tags.
 * **🔞 SFW Content Filter**: Filter out mature/NSFW content (Hentai, Erotica, Smut) with `?sfw=true`.
 * **🔍 Search & Browse**: Query manga by keywords, genre, demographic, status, and sort order.
 * **🔥 Trending & Top Discovery**: Real-time daily, weekly, and monthly top charts.
@@ -221,7 +227,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
 * **👤 User Library & Sync**: Access bookmarked series, reading history, and export to MAL/AniList/CSV.
 * **⬇️ Document Downloads**: Download chapters in PDF, CBZ (Tachiyomi/Mihon compatible), and EPUB.
         """,
-        version="1.0.0",
+        version=APP_VERSION,
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
@@ -235,11 +241,11 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         openapi_tags=[
             {
                 "name": "System",
-                "description": "System health check, cookie authentication status, and aria2 accelerator state."
+                "description": "System health check and aria2 accelerator state."
             },
             {
                 "name": "Image Proxy",
-                "description": "Bypass CORS & CORP image proxy. Wraps all CDN images to render directly in browser `<img>` tags."
+                "description": "CORS & CORP image proxy. Wraps CDN images to render directly in browser `<img>` tags."
             },
             {
                 "name": "Comix Manga API",
@@ -281,7 +287,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     # Pydantic Request & Response Models
     # ---------------------------------------------------------
     class DownloadChapterRequest(BaseModel):
-        manga: str = Field(..., description="Manga slug or URL, e.g. 'emqg8-solo-leveling' or 'https://comix.to/title/...'")
+        manga: str = Field(..., description="Manga slug or URL, e.g. 'emqg8-solo-leveling' or 'https://comix.li/title/...'")
         chapter_number: float = Field(..., description="Chapter number to download, e.g. 1 or 40.5")
         format: str = Field("cbz", description="Output format: 'cbz', 'pdf', 'epub', or 'both'")
         preferred_group: Optional[str] = Field(None, description="Scanlation group filter (e.g. 'AsuraScans')")
@@ -311,52 +317,28 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         summary="System Health & Capabilities"
     )
     def health_check():
-        """Check server status, aria2c availability, and active cookie configuration."""
-        cookie_file = find_default_cookies()
-        cookie_data = resolve_cookies()
-        has_cookies = bool(cookie_data and len(cookie_data) > 0)
+        """Check server status and aria2c availability."""
         return {
             "status": "healthy",
-            "version": "1.0.0",
+            "version": APP_VERSION,
             "swagger_ui": "/docs",
             "redoc": "/redoc",
             "aria2_accelerator": is_aria2c_available(),
-            "authenticated_session": has_cookies,
-            "cookie_file": cookie_file if has_cookies else None
-        }
-
-    @app.get(
-        "/api/cookies/status",
-        tags=["System"],
-        summary="Check Comix.to Cookie & Cloudflare Bypass Status"
-    )
-    def check_cookies_status():
-        """Tests live connectivity to Comix.to using currently configured cookies."""
-        cookie_data = resolve_cookies()
-        result = test_cookies(cookie_data)
-        cookie_file = find_default_cookies()
-        return {
-            "has_cookie_configured": bool(cookie_data),
-            "cookie_source": cookie_file if cookie_file else ("env:COMIX_COOKIE" if cookie_data else "none"),
-            "cookie_length": len(cookie_data),
-            "cloudflare_bypassed": result["success"],
-            "status_code": result["status_code"],
-            "message": result["message"]
         }
 
     # ---------------------------------------------------------
-    # Image Proxy System (Bypass CORS & CORP)
+    # Image Proxy System (CORS & CORP Headers)
     # ---------------------------------------------------------
     @app.get(
         "/api/image",
         tags=["Image Proxy"],
-        summary="Bypass CORS & CORP Image Proxy"
+        summary="CORS & CORP Image Proxy"
     )
     def proxy_image(url: str = Query(..., description="Target image URL to fetch and proxy")):
         """
         Fetches the image serverside and pipes it directly to your frontend
-        with permissive CORS and Cross-Origin-Resource-Policy headers, bypassing
-        browser CDN blocks and 403 Forbidden errors.
+        with permissive CORS and Cross-Origin-Resource-Policy headers so images
+        render cleanly in browser clients.
         """
         raw_url = url.strip()
         while raw_url.startswith("/api/image?url="):
@@ -366,14 +348,15 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
             raise HTTPException(status_code=400, detail="Invalid image URL. Must begin with http:// or https://")
 
         try:
-            req = urllib.request.Request(
-                raw_url,
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Referer": BASE_URL,
-                    "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
-                }
-            )
+            img_headers = {
+                "User-Agent": USER_AGENT,
+                "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+            }
+            base_host = urllib.parse.urlparse(BASE_URL).netloc
+            if base_host and base_host in raw_url:
+                img_headers["Referer"] = BASE_URL
+
+            req = urllib.request.Request(raw_url, headers=img_headers)
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = resp.read()
                 content_type = resp.headers.get("Content-Type", "image/jpeg")
@@ -404,8 +387,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         nsfw: Optional[bool] = Query(None, description="Set to false to filter out mature/NSFW content")
     ):
         """Fetches the 'Most Recent Popular' and 'Latest Updates' from the homepage."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         is_sfw = sfw or (nsfw is False)
         try:
             raw_popular = api.get_top_titles(type_filter="trending", days=1, limit=15)
@@ -451,8 +433,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         limit: int = Query(20, ge=1, le=50, description="Items per page")
     ):
         """Searches for mangas based on a keyword with advanced type, genre, demographic, and rating filters."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         is_sfw = sfw or (nsfw is False)
         try:
             resolved_types = list(types) if types else []
@@ -523,8 +504,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         demographics: Optional[str] = Query(None, description="Demographic filter")
     ):
         """Browse manga sorted by newest by default. Supports sfw/nsfw and custom sort filters."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         is_sfw = sfw or (nsfw is False)
         try:
             resolved_types = list(types) if types else []
@@ -583,8 +563,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         limit: int = Query(20, ge=1, le=50, description="Items per page")
     ):
         """Filter manga requiring specific criteria (e.g. genres). Supports sfw filter."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         is_sfw = sfw or (nsfw is False)
         try:
             resolved_genres = []
@@ -647,8 +626,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         if not cid:
             raise HTTPException(status_code=400, detail="Missing required 'chapterId' query parameter.")
 
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         try:
             api.bootstrap()
             chapter_data = api.get_chapter_images(cid)
@@ -677,9 +655,8 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         summary="Manga Curated Collection"
     )
     def get_manga_collection_details(id: str):
-        """Proxies public user-created collections from Comix.to and returns structured collection metadata and mapped manga items."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI("", cookie_header=c_header)
+        """Proxies public user-created collections from Comix and returns structured collection metadata and mapped manga items."""
+        api = ComixAPI("")
         try:
             collection_meta = api.get_collection(id)
             if not collection_meta:
@@ -688,11 +665,10 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
             raw_items = api.get_collection_items(id)
             results = []
             for it in raw_items:
-                hid = it.get("hid", "")
                 slug = it.get("slug", "")
-                cid = f"{hid}-{slug}" if (hid and slug) else str(it.get("id") or hid or slug)
+                cid = _extract_item_slug_id(it)
                 img_url = get_item_image_url(it)
-                ch_obj = it.get("latest_chapter") or it.get("chapter") or ""
+                ch_obj = it.get("latest_chapter") or it.get("latestChapter") or it.get("chapter") or ""
                 if isinstance(ch_obj, dict):
                     ch_str = f"Ch.{ch_obj.get('number', '')}"
                 elif str(ch_obj).strip():
@@ -700,7 +676,11 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
                 else:
                     ch_str = ""
 
-                score_val = it.get("score") or it.get("rating")
+                score_val = it.get("score")
+                if score_val is None:
+                    score_val = it.get("rating")
+                if score_val is None:
+                    score_val = it.get("ratedScore") or it.get("ratedAvg")
                 try:
                     score = float(score_val) if score_val is not None else 0.0
                 except (ValueError, TypeError):
@@ -748,8 +728,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         sfw: bool = Query(False, description="Set to true to return 404 if the comic contains NSFW content")
     ):
         """Retrieve rich structured metadata for a manga title including posters, authors, tags, and external IDs."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI(slug_or_id, cookie_header=c_header)
+        api = ComixAPI(slug_or_id)
         try:
             api.bootstrap()
             meta = api.metadata or {}
@@ -777,7 +756,12 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
             genres_list = [(g.get("name") or g.get("title")) if isinstance(g, dict) else str(g) for g in raw_genres] if isinstance(raw_genres, list) else []
 
             demo_val = meta.get("demographic") or meta.get("demographics") or ""
-            demo_str = demo_val.get("name", "") if isinstance(demo_val, dict) else str(demo_val)
+            if isinstance(demo_val, list):
+                demo_str = ", ".join((d.get("name") or d.get("title", "")) if isinstance(d, dict) else str(d) for d in demo_val)
+            elif isinstance(demo_val, dict):
+                demo_str = demo_val.get("name") or demo_val.get("title", "")
+            else:
+                demo_str = str(demo_val)
 
             synopsis = meta.get("desc") or meta.get("synopsis") or meta.get("description") or ""
 
@@ -834,8 +818,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         scanlation_group_id: Optional[int] = Query(None, description="Scanlation group ID filter")
     ):
         """Fetch chapters for a comic title with quality deduplication, language and scanlation filters."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI(slug_or_id, cookie_header=c_header)
+        api = ComixAPI(slug_or_id)
         try:
             api.bootstrap()
             if range == "all" and group is None and lang == "en":
@@ -850,7 +833,6 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
             # Downloader deduplicated mode
             downloader = ComixDownloader(
                 target_url=slug_or_id,
-                cookie_file=find_default_cookies(),
                 lang=lang,
                 preferred_group=group
             )
@@ -902,8 +884,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_manga_groups(slug_or_id: str):
         """List all scanlation groups and translation teams that contributed to this comic."""
-        c_header = resolve_cookies()
-        api = ComixAPI(slug_or_id, cookie_header=c_header)
+        api = ComixAPI(slug_or_id)
         try:
             api.bootstrap()
             groups = api.get_manga_groups()
@@ -946,8 +927,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         limit: int = Query(10, ge=1, le=50, description="Maximum number of titles to return")
     ):
         """Search titles by keyword and apply rich genre, demographic, and ranking filters."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         raw_genres = genres or genre
         raw_demos = demographics or demographic
         genre_list = [g.strip() for g in raw_genres.split(",")] if raw_genres else None
@@ -983,8 +963,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         limit: int = Query(10, ge=1, le=50, description="Maximum titles to return")
     ):
         """Retrieve real-time trending comics or most followed titles over a daily, weekly, or monthly window."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         active_type = type or trend_type
         try:
             results = api.get_top_titles(type_filter=active_type, days=days, limit=limit)
@@ -1006,8 +985,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
     )
     def get_collection(collection_id: str):
         """Retrieve all comics inside a curated reading list or user collection."""
-        c_header = parse_cookie_file(find_default_cookies())
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         try:
             items = api.get_collection_items(collection_id)
             if not items:
@@ -1045,12 +1023,8 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         folder: Optional[str] = Query(None, description="Folder filter: 'reading', 'completed', 'paused', 'dropped', 'planning'"),
         limit: int = Query(50, ge=1, le=100, description="Items per page")
     ):
-        """Fetch all bookmarked series from your Comix.to account (requires session cookies)."""
-        c_file = find_default_cookies()
-        if not c_file:
-            raise HTTPException(status_code=401, detail="Session cookies required. Place 'comix.to_cookies.txt' in working directory.")
-        c_header = parse_cookie_file(c_file)
-        api = ComixAPI("", cookie_header=c_header)
+        """Fetch all bookmarked series from your Comix account."""
+        api = ComixAPI("")
         try:
             following = api.get_following_titles(folder=folder, limit_per_page=limit)
             return {
@@ -1085,11 +1059,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         limit: int = Query(20, ge=1, le=50, description="Items per page")
     ):
         """Fetch recently read titles and chapter progress from your account history."""
-        c_file = find_default_cookies()
-        if not c_file:
-            raise HTTPException(status_code=401, detail="Session cookies required.")
-        c_header = parse_cookie_file(c_file)
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         try:
             history = api.get_user_history(page=page, limit=limit)
             return {
@@ -1123,11 +1093,7 @@ This RESTful service acts as a complete wrapper and CORS proxy for the Comix man
         format: str = Query("mal", description="Format type: 'mal' (XML), 'anilist' (JSON), 'csv', 'json', or 'txt'")
     ):
         """Export bookmarked reading list directly to MyAnimeList XML, AniList JSON, CSV, or raw JSON backup."""
-        c_file = find_default_cookies()
-        if not c_file:
-            raise HTTPException(status_code=401, detail="Session cookies required for export.")
-        c_header = parse_cookie_file(c_file)
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         try:
             data = api.export_user_bookmarks(format_type=format)
             fmt_clean = format.strip().lower()

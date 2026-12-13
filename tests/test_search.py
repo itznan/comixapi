@@ -1,5 +1,5 @@
 """
-Unit tests for Comix.to search, filtering, and chapter selection logic.
+Unit tests for Comix (comix.li) search, filtering, and chapter selection logic.
 """
 
 import sys
@@ -31,7 +31,7 @@ def test_genre_and_demographic_mappings():
 
 def test_filter_and_deduplicate_by_language_and_group():
     downloader = ComixDownloader(
-        target_url="https://comix.to/title/test-manga",
+        target_url="https://comix.li/title/test-manga",
         preferred_group="AlphaScans",
         lang="en"
     )
@@ -50,7 +50,7 @@ def test_filter_and_deduplicate_by_language_and_group():
 
 
 def test_filter_and_deduplicate_range_selection():
-    downloader = ComixDownloader(target_url="https://comix.to/title/test-manga")
+    downloader = ComixDownloader(target_url="https://comix.li/title/test-manga")
     chapters = [
         {"id": i, "number": i, "language": "en", "votes": 10}
         for i in range(1, 11)
@@ -66,7 +66,7 @@ def test_filter_and_deduplicate_range_selection():
 
 
 def test_filter_and_deduplicate_latest_keyword():
-    downloader = ComixDownloader(target_url="https://comix.to/title/test-manga")
+    downloader = ComixDownloader(target_url="https://comix.li/title/test-manga")
     chapters = [
         {"id": 1, "number": 1, "language": "en"},
         {"id": 2, "number": 50, "language": "en"},
@@ -84,7 +84,7 @@ def test_filter_and_deduplicate_latest_keyword():
 
 def test_filter_and_deduplicate_quality_scoring():
     # Official releases or higher voted versions should win deduplication
-    downloader = ComixDownloader(target_url="https://comix.to/title/test-manga")
+    downloader = ComixDownloader(target_url="https://comix.li/title/test-manga")
     chapters = [
         {"id": 10, "number": 1, "language": "en", "isOfficial": False, "votes": 10},
         {"id": 20, "number": 1, "language": "en", "isOfficial": True, "votes": 2},

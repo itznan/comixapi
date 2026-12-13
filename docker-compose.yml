@@ -11,5 +11,3 @@ services:
       - PYTHONUNBUFFERED=1
     volumes:
       - ./downloads:/app/downloads
-      # Optionally mount cookie file for authenticated requests:
-      # - ./comix.to_cookies.txt:/app/comix.to_cookies.txt:ro

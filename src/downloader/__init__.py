@@ -1,5 +1,5 @@
 """
-Downloader package for Comix.to manga, manhwa, and comic chapters.
+Downloader package for Comix (comix.li) manga, manhwa, and comic chapters.
 """
 
 from .core import ComixDownloader

@@ -53,6 +53,7 @@ def test_openapi_schema_generated():
     assert "/api/user/history" in paths
     assert "/api/user/export" in paths
     assert "/api/download/chapter" in paths
+    assert "/api/cookies/status" not in paths
 
 
 def test_api_health():
@@ -61,7 +62,10 @@ def test_api_health():
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "healthy"
+    assert data["version"] == "2.0.0"
     assert data["swagger_ui"] == "/docs"
+    assert "authenticated_session" not in data
+    assert "cookie_file" not in data
 
 
 def test_api_search():
@@ -96,13 +100,3 @@ def test_api_collection():
         data = resp.json()
         assert data["count"] == 1
         assert data["items"][0]["title"] == "Dungeon Comic 1"
-
-
-def test_api_cookies_status():
-    """Verify cookies status endpoint returns diagnostic object."""
-    resp = client.get("/api/cookies/status")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "has_cookie_configured" in data
-    assert "cloudflare_bypassed" in data
-    assert "status_code" in data

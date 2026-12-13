@@ -4,13 +4,14 @@ Unit tests for PDF compilation and cover art insertion.
 
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 from PIL import Image
 import pytest
 
 # Add project root to sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.pdf import merge_pdf_files, HAS_PYMUPDF
+from src.pdf import merge_pdf_files, download_single_image, HAS_PYMUPDF
 if HAS_PYMUPDF:
     import pymupdf
 
@@ -73,3 +74,18 @@ def test_merge_pdf_files_without_cover(tmp_path):
     assert success is True
     with pymupdf.open(str(merged_pdf)) as doc:
         assert doc.page_count == 5
+
+
+def test_download_single_image_referer_only_for_comix_li(tmp_path):
+    mock_resp = MagicMock()
+    mock_resp.read.return_value = b"imgbytes"
+    mock_resp.__enter__.return_value = mock_resp
+    mock_resp.__exit__.return_value = None
+
+    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+        assert download_single_image("https://comix.li/images/covers/a.jpg", tmp_path / "cover.jpg") is True
+        assert mock_open.call_args[0][0].headers.get("Referer") == "https://comix.li"
+
+    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+        assert download_single_image("https://pq4.mattspace.site/hi/page.webp", tmp_path / "page.webp") is True
+        assert "Referer" not in mock_open.call_args[0][0].headers

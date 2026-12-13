@@ -13,9 +13,9 @@ from src.downloader import ComixDownloader
 
 
 def test_parse_comic_url_standard_title():
-    api = ComixAPI("https://comix.to/title/emqg8-solo-leveling")
+    api = ComixAPI("https://comix.li/title/emqg8-solo-leveling")
     title_url = api.parse_comic_url()
-    assert title_url == "https://comix.to/title/emqg8-solo-leveling"
+    assert title_url == "https://comix.li/title/emqg8-solo-leveling"
     assert api.manga_hid == "emqg8"
     assert api.manga_slug == "emqg8-solo-leveling"
     assert api.target_chapter_id is None
@@ -23,9 +23,9 @@ def test_parse_comic_url_standard_title():
 
 
 def test_parse_comic_url_chapter_with_id_and_float_num():
-    api = ComixAPI("https://comix.to/title/emqg8-solo-leveling/9567548-chapter-40.6")
+    api = ComixAPI("https://comix.li/title/emqg8-solo-leveling/9567548-chapter-40.6")
     title_url = api.parse_comic_url()
-    assert title_url == "https://comix.to/title/emqg8-solo-leveling"
+    assert title_url == "https://comix.li/title/emqg8-solo-leveling"
     assert api.manga_hid == "emqg8"
     assert api.manga_slug == "emqg8-solo-leveling"
     assert api.target_chapter_id == "9567548"
@@ -33,37 +33,37 @@ def test_parse_comic_url_chapter_with_id_and_float_num():
 
 
 def test_parse_comic_url_chapter_with_alphanumeric_id():
-    api = ComixAPI("https://comix.to/title/emqg8-solo-leveling/k26r-chapter-1/")
+    api = ComixAPI("https://comix.li/title/emqg8-solo-leveling/k26r-chapter-1/")
     title_url = api.parse_comic_url()
-    assert title_url == "https://comix.to/title/emqg8-solo-leveling"
+    assert title_url == "https://comix.li/title/emqg8-solo-leveling"
     assert api.target_chapter_id == "k26r"
     assert api.target_chapter_num == 1
 
 
 def test_parse_comic_url_chapter_num_only():
-    api = ComixAPI("https://comix.to/title/emqg8-solo-leveling/chapter-15")
+    api = ComixAPI("https://comix.li/title/emqg8-solo-leveling/chapter-15")
     title_url = api.parse_comic_url()
-    assert title_url == "https://comix.to/title/emqg8-solo-leveling"
+    assert title_url == "https://comix.li/title/emqg8-solo-leveling"
     assert api.target_chapter_num == 15
 
 
 def test_parse_comic_url_chapter_short_ch():
-    api = ComixAPI("https://comix.to/title/emqg8-solo-leveling/ch-7.5")
+    api = ComixAPI("https://comix.li/title/emqg8-solo-leveling/ch-7.5")
     title_url = api.parse_comic_url()
-    assert title_url == "https://comix.to/title/emqg8-solo-leveling"
+    assert title_url == "https://comix.li/title/emqg8-solo-leveling"
     assert api.target_chapter_num == 7.5
 
 
 def test_parse_comic_url_chapter_numeric_id_only():
-    api = ComixAPI("https://comix.to/title/emqg8-solo-leveling/9567548")
+    api = ComixAPI("https://comix.li/title/emqg8-solo-leveling/9567548")
     title_url = api.parse_comic_url()
-    assert title_url == "https://comix.to/title/emqg8-solo-leveling"
+    assert title_url == "https://comix.li/title/emqg8-solo-leveling"
     assert api.target_chapter_id == "9567548"
 
 
 def test_direct_chapter_download_single():
     downloader = ComixDownloader(
-        target_url="https://comix.to/title/emqg8-solo-leveling/9567548-chapter-40.6",
+        target_url="https://comix.li/title/emqg8-solo-leveling/9567548-chapter-40.6",
         from_here=False
     )
     raw_chapters = [
@@ -80,7 +80,7 @@ def test_direct_chapter_download_single():
 
 def test_direct_chapter_download_from_here():
     downloader = ComixDownloader(
-        target_url="https://comix.to/title/emqg8-solo-leveling/9567548-chapter-40.6",
+        target_url="https://comix.li/title/emqg8-solo-leveling/9567548-chapter-40.6",
         from_here=True
     )
     raw_chapters = [
@@ -99,7 +99,7 @@ def test_direct_chapter_download_from_here():
 
 def test_direct_chapter_not_found_returns_empty():
     downloader = ComixDownloader(
-        target_url="https://comix.to/title/emqg8-solo-leveling/99999999-chapter-999",
+        target_url="https://comix.li/title/emqg8-solo-leveling/99999999-chapter-999",
         from_here=False
     )
     raw_chapters = [
@@ -115,7 +115,7 @@ def test_direct_chapter_not_found_returns_empty():
 def test_direct_chapter_custom_language_preserved():
     # If user provides a Spanish chapter URL, it should be selected even if default lang is en
     downloader = ComixDownloader(
-        target_url="https://comix.to/title/emqg8-solo-leveling/8888-chapter-5",
+        target_url="https://comix.li/title/emqg8-solo-leveling/8888-chapter-5",
         lang="en",
         from_here=False
     )
@@ -133,7 +133,7 @@ def test_direct_chapter_custom_language_preserved():
 def test_title_url_with_from_here_and_range():
     # When using a title URL with -c 3 --from-here
     downloader = ComixDownloader(
-        target_url="https://comix.to/title/emqg8-solo-leveling",
+        target_url="https://comix.li/title/emqg8-solo-leveling",
         from_here=True
     )
     raw_chapters = [
@@ -149,16 +149,16 @@ def test_title_url_with_from_here_and_range():
 
 
 def test_parse_comic_url_with_query_and_trailing_slash():
-    api = ComixAPI("https://comix.to/title/emqg8-solo-leveling/9567548-chapter-40.6/?ref=bookmark#comments")
+    api = ComixAPI("https://comix.li/title/emqg8-solo-leveling/9567548-chapter-40.6/?ref=bookmark#comments")
     title_url = api.parse_comic_url()
-    assert title_url == "https://comix.to/title/emqg8-solo-leveling"
+    assert title_url == "https://comix.li/title/emqg8-solo-leveling"
     assert api.target_chapter_id == "9567548"
     assert api.target_chapter_num == 40.6
 
 
 def test_from_here_deduplicates_competing_scanlators():
     downloader = ComixDownloader(
-        target_url="https://comix.to/title/emqg8-solo-leveling/10-chapter-10",
+        target_url="https://comix.li/title/emqg8-solo-leveling/10-chapter-10",
         from_here=True
     )
     raw_chapters = [
@@ -181,7 +181,7 @@ def test_from_here_deduplicates_competing_scanlators():
 
 def test_direct_chapter_matched_by_url_field():
     downloader = ComixDownloader(
-        target_url="https://comix.to/title/emqg8-solo-leveling/abc1234-chapter-33",
+        target_url="https://comix.li/title/emqg8-solo-leveling/abc1234-chapter-33",
         from_here=False
     )
     raw_chapters = [

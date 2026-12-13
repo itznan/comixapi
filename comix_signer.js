@@ -1,6 +1,6 @@
 /**
- * Unofficial Comix.to Security & Token Bridge
- * Executes the sandboxed comix.to security bundle to sign requests and decrypt payloads.
+ * Unofficial Comix (comix.li) Security & Token Bridge
+ * Executes the sandboxed comix.li security bundle to sign requests and decrypt payloads.
  */
 
 import fs from 'fs';
@@ -21,7 +21,7 @@ function getProcessedJs(securePath) {
     'const e = (x) => (x && x.__esModule) ? x : { default: x };'
   );
 
-  // Expose exports to global scope
+  // Expose exports both onto __exports and sandbox global scope
   js = js.replace(
     /export\s*\{([^}]+)\};?/g,
     (m, g1) => {
@@ -29,7 +29,7 @@ function getProcessedJs(securePath) {
       let code = '';
       for (const p of parts) {
         const [orig, alias] = p.split(/\s+as\s+/);
-        code += `global['${alias || orig}'] = ${orig}; global['${orig}'] = ${orig}; `;
+        code += `__exports['${alias || orig}'] = ${orig}; __exports['${orig}'] = ${orig}; global['${alias || orig}'] = ${orig}; global['${orig}'] = ${orig}; `;
       }
       return code;
     }
@@ -88,32 +88,32 @@ function createAxiosSandbox(securePath, cfgToken, mangaId, chapterId, urlPath) {
     body: createRecursiveProxy('document.body')
   };
 
-  let pageUrl = 'https://comix.to';
+  let pageUrl = 'https://comix.li';
   let pagePath = '/';
   if (mangaId) {
     pageUrl = chapterId
-      ? `https://comix.to/title/${mangaId}-slug/${chapterId}-chapter-1`
-      : `https://comix.to/title/${mangaId}-slug`;
+      ? `https://comix.li/title/${mangaId}-slug/${chapterId}-chapter-1`
+      : `https://comix.li/title/${mangaId}-slug`;
     pagePath = chapterId
       ? `/title/${mangaId}-slug/${chapterId}-chapter-1`
       : `/title/${mangaId}-slug`;
   } else if (urlPath && (urlPath.startsWith('/manga') || urlPath.startsWith('/browse'))) {
-    pageUrl = 'https://comix.to/browse';
+    pageUrl = 'https://comix.li/browse';
     pagePath = '/browse';
   } else if (urlPath && urlPath.startsWith('/collections')) {
-    pageUrl = 'https://comix.to/collections';
+    pageUrl = 'https://comix.li/collections';
     pagePath = '/collections';
   } else if (urlPath && urlPath.startsWith('/user')) {
-    pageUrl = 'https://comix.to/user/bookmark';
+    pageUrl = 'https://comix.li/user/bookmark';
     pagePath = '/user/bookmark';
   }
 
   const mockLocation = createRecursiveProxy('location', {
     href: pageUrl,
-    origin: 'https://comix.to',
+    origin: 'https://comix.li',
     protocol: 'https:',
-    host: 'comix.to',
-    hostname: 'comix.to',
+    host: 'comix.li',
+    hostname: 'comix.li',
     port: '',
     pathname: pagePath,
     search: '',
@@ -143,6 +143,7 @@ function createAxiosSandbox(securePath, cfgToken, mangaId, chapterId, urlPath) {
     navigator: mockNavigator,
     fetch: mockFetch,
     Object, Array, String, Number, Boolean, RegExp, Date, Math, JSON,
+    TextDecoder, TextEncoder, Uint8Array, ArrayBuffer, DataView,
     console: { log: () => {}, error: () => {}, warn: () => {} },
     setTimeout: () => 1,
     clearTimeout: () => {},
@@ -156,14 +157,15 @@ function createAxiosSandbox(securePath, cfgToken, mangaId, chapterId, urlPath) {
   mockWindow.self = mockWindow;
   mockWindow.global = mockWindow;
 
+  const exported = {};
   const sandboxFunc = new Function(
-    'window', 'document', 'location', 'navigator', 'fetch', 'self', 'global',
+    'window', 'document', 'location', 'navigator', 'fetch', 'self', 'global', '__exports',
     processedJs
   );
 
-  sandboxFunc(mockWindow, windowOverrides.document, mockLocation, mockNavigator, mockFetch, mockWindow, mockWindow);
+  sandboxFunc(mockWindow, windowOverrides.document, mockLocation, mockNavigator, mockFetch, mockWindow, mockWindow, exported);
 
-  const builder = global.Lu || global.r;
+  const builder = exported.Lu || exported.r || global.Lu || global.r;
   if (typeof builder !== 'function') {
     throw new Error('Failed to locate Axios interceptor builder in secure bundle');
   }
@@ -218,12 +220,31 @@ rl.on('line', async (line) => {
     }
 
     if (action === 'decrypt') {
-      const { urlPath, data, chapterId, mangaId } = msg;
+      const { urlPath, data, headers: msgHeaders, chapterId, mangaId } = msg;
+      if (data && typeof data === 'object' && typeof data.__enc_b64__ === 'string') {
+        const targetMangaId = mangaId || currentMangaId;
+        const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath);
+        const buf = Buffer.from(data.__enc_b64__, 'base64');
+        const arrayBuf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+        const headers = data.__headers__ || msgHeaders || { 'x-enc': '1' };
+        const decrypted = await axiosInstance.responseInterceptor({
+          data: arrayBuf,
+          headers,
+          config: { url: urlPath, baseURL: '/api/v1', method: 'get' }
+        });
+        console.log(JSON.stringify({ id, success: true, data: decrypted.data || decrypted }));
+        return;
+      }
+      const headers = msgHeaders || (data && data.__headers__) || {};
+      if (!headers['x-enc'] && data && typeof data === 'object' && 'status' in data && 'result' in data && typeof data.result !== 'string') {
+        console.log(JSON.stringify({ id, success: true, data }));
+        return;
+      }
       const targetMangaId = mangaId || currentMangaId;
       const axiosInstance = createAxiosSandbox(currentSecurePath, currentCfg, targetMangaId, chapterId, urlPath);
       const decrypted = await axiosInstance.responseInterceptor({
         data,
-        headers: { 'x-enc': '1' },
+        headers: Object.keys(headers).length ? headers : { 'x-enc': '1' },
         config: { url: urlPath, baseURL: '/api/v1', method: 'get' }
       });
       console.log(JSON.stringify({ id, success: true, data: decrypted.data || decrypted }));

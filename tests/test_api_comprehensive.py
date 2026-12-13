@@ -2,7 +2,6 @@
 Comprehensive tests verifying all functions and endpoints across ComixAPI client and FastAPI server.
 """
 
-import os
 from unittest.mock import MagicMock, patch
 from pathlib import Path
 import pytest
@@ -10,7 +9,6 @@ from fastapi.testclient import TestClient
 
 from src.server import app
 from src.api.client import ComixAPI
-from src.cookies import find_default_cookies
 from src.downloader.core import ComixDownloader
 
 
@@ -24,7 +22,7 @@ def test_parse_comic_url_with_title_prefix():
     """Verify parse_comic_url handles 'title/slug' without duplicating title/ in URL."""
     api = ComixAPI("title/emqg8-solo-leveling")
     parsed_url = api.parse_comic_url()
-    assert parsed_url == "https://comix.to/title/emqg8-solo-leveling"
+    assert parsed_url == "https://comix.li/title/emqg8-solo-leveling"
     assert api.manga_hid == "emqg8"
     assert api.manga_slug == "emqg8-solo-leveling"
 
@@ -85,7 +83,7 @@ def test_get_chapter_images_nested_result():
     api.bridge.decrypt.return_value = {
         "result": {
             "pages": {
-                "baseUrl": "https://img.comix.to/",
+                "baseUrl": "https://img.comix.li/",
                 "items": [{"url": "1.jpg", "w": 100, "h": 200}]
             }
         }
@@ -95,7 +93,7 @@ def test_get_chapter_images_nested_result():
     data = api.get_chapter_images("999")
     assert data["chapterId"] == "999"
     assert data["total_images"] == 1
-    assert data["images"][0]["url"] == "https://img.comix.to/1.jpg"
+    assert data["images"][0]["url"] == "https://img.comix.li/1.jpg"
     assert data["images"][0]["width"] == 100
 
 
@@ -126,7 +124,7 @@ def test_fetch_chapters_page_auto_bootstrap_and_scan_group():
 
 def test_user_following_unrecognized_folder_returns_empty():
     """Verify get_following_titles returns empty list when unrecognized folder is requested."""
-    api = ComixAPI("", cookie_header="auth=123")
+    api = ComixAPI("")
     api.bridge = MagicMock()
     api.bridge.sign.return_value = {"token": "sig"}
     api.bridge.decrypt.return_value = {
@@ -159,14 +157,34 @@ def test_collections_snake_case_pagination():
     assert items[0]["title"] == "Comic 1"
 
 
-def test_find_default_cookies_env_var(tmp_path, monkeypatch):
-    """Verify find_default_cookies respects COOKIE_FILE environment variable."""
-    fake_cookie_file = tmp_path / "custom_cookies.txt"
-    fake_cookie_file.write_text("test_cookie=1", encoding="utf-8")
+def test_http_get_uses_urllib_without_cookies():
+    """Verify _http_get uses urllib.request directly without cookie headers."""
+    api = ComixAPI("")
+    mock_resp = MagicMock()
+    mock_resp.read.return_value = b'{"ok": true}'
+    mock_resp.__enter__.return_value = mock_resp
+    mock_resp.__exit__.return_value = None
 
-    monkeypatch.setenv("COOKIE_FILE", str(fake_cookie_file))
-    found = find_default_cookies()
-    assert found == str(fake_cookie_file.resolve())
+    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+        data = api._http_get("https://comix.li/api/v1/manga", is_json=True)
+        assert data == {"ok": True}
+        req = mock_open.call_args[0][0]
+        assert "Cookie" not in req.headers
+
+
+def test_http_get_returns_base64_for_x_enc_binary():
+    """Verify _http_get preserves binary encrypted responses with x-enc header."""
+    api = ComixAPI("")
+    mock_resp = MagicMock()
+    mock_resp.read.return_value = b"\x00\x01\x02\xff"
+    mock_resp.headers = {"x-enc": "3"}
+    mock_resp.__enter__.return_value = mock_resp
+    mock_resp.__exit__.return_value = None
+
+    with patch("urllib.request.urlopen", return_value=mock_resp):
+        data = api._http_get("https://comix.li/api/v1/chapters/1", is_json=True)
+        assert data["__headers__"] == {"x-enc": "3"}
+        assert data["__enc_b64__"] == "AAEC/w=="
 
 
 # -------------------------------------------------------------
@@ -177,7 +195,7 @@ def test_server_chapter_pages_endpoint():
     mock_data = {
         "chapterId": "42",
         "total_images": 1,
-        "images": [{"url": "https://img.comix.to/page1.jpg"}]
+        "images": [{"url": "https://img.comix.li/page1.jpg"}]
     }
     with patch.object(ComixAPI, "bootstrap"), \
          patch.object(ComixAPI, "get_chapter_images", return_value=mock_data):
@@ -242,9 +260,7 @@ def test_server_title_aliases():
 
 def test_server_following_and_history_aliases():
     """Verify /api/following and /api/history aliases."""
-    with patch("src.server.find_default_cookies", return_value="dummy_cookies.txt"), \
-         patch("src.server.parse_cookie_file", return_value="auth=1"), \
-         patch.object(ComixAPI, "get_following_titles", return_value=[{"title": "Bookmarked Title"}]), \
+    with patch.object(ComixAPI, "get_following_titles", return_value=[{"title": "Bookmarked Title"}]), \
          patch.object(ComixAPI, "get_user_history", return_value=[{"title": "History Title"}]):
         resp1 = client.get("/api/following")
         assert resp1.status_code == 200
@@ -257,9 +273,7 @@ def test_server_following_and_history_aliases():
 
 def test_server_export_media_types():
     """Verify export endpoints return appropriate content-type headers."""
-    with patch("src.server.find_default_cookies", return_value="dummy_cookies.txt"), \
-         patch("src.server.parse_cookie_file", return_value="auth=1"), \
-         patch.object(ComixAPI, "export_user_bookmarks", return_value="Title,Chapter\nSolo,100"):
+    with patch.object(ComixAPI, "export_user_bookmarks", return_value="Title,Chapter\nSolo,100"):
         resp = client.get("/api/user/export?format=csv")
         assert resp.status_code == 200
         assert "text/csv" in resp.headers["content-type"]

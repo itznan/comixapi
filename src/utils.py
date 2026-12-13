@@ -86,7 +86,7 @@ def parse_chapter_spec(spec: str) -> set:
     return result
 
 
-def print_manga_table(items: list, title: str = "🔍 Comix.to Search Results"):
+def print_manga_table(items: list, title: str = "🔍 Comix Search Results"):
     """Format and display manga list in a beautiful terminal table."""
     if not items:
         print("[!] No titles found.")

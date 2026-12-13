@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ComixAPI - Production FastAPI REST service for Comix.to.
+ComixAPI - Production FastAPI REST service for Comix (comix.li).
 """
 import os
 import uvicorn

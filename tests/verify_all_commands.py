@@ -4,7 +4,6 @@ Validates HTTP status codes, output formats, schemas, headers, and parameter han
 """
 
 import sys
-import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
@@ -73,7 +72,7 @@ def verify_all():
     mock_resp.__enter__.return_value = mock_resp
     mock_resp.__exit__.return_value = None
     with patch("urllib.request.urlopen", return_value=mock_resp):
-        resp = client.get("/api/image?url=https://static.comix.to/sample.jpg")
+        resp = client.get("/api/image?url=https://comix.li/images/covers/sample.jpg")
         passed = (
             resp.status_code == 200 and
             resp.headers.get("access-control-allow-origin") == "*" and
@@ -206,7 +205,7 @@ def verify_all():
     # 18. GET /api/manga/read & /api/chapter/{chapter_id}/pages
     mock_pages = {
         "chapterId": "888", "total_images": 2,
-        "images": [{"url": "https://img.comix.to/1.jpg"}, {"url": "https://img.comix.to/2.jpg"}]
+        "images": [{"url": "https://img.comix.li/1.jpg"}, {"url": "https://img.comix.li/2.jpg"}]
     }
     with patch.object(ComixAPI, "bootstrap"), \
          patch.object(ComixAPI, "get_chapter_images", return_value=mock_pages):
@@ -221,9 +220,7 @@ def verify_all():
         record_result("Chapter Pages (REST)", "GET /api/chapter/{id}/pages", resp2.status_code, passed2, f"Total images: {data2.get('total_images')}, CORS proxied")
 
     # 19. GET /api/user/following & /api/following
-    with patch("src.server.find_default_cookies", return_value="cookies.txt"), \
-         patch("src.server.parse_cookie_file", return_value="session=xyz"), \
-         patch.object(ComixAPI, "get_following_titles", return_value=[{"title": "Bookmarked Series"}]):
+    with patch.object(ComixAPI, "get_following_titles", return_value=[{"title": "Bookmarked Series"}]):
         resp1 = client.get("/api/user/following?folder=reading")
         data1 = resp1.json() if resp1.status_code == 200 else {}
         passed1 = resp1.status_code == 200 and data1.get("count") == 1
@@ -235,9 +232,7 @@ def verify_all():
         record_result("Following (Alias)", "GET /api/following", resp2.status_code, passed2, f"Count: {data2.get('count')}")
 
     # 20. GET /api/user/history & /api/history
-    with patch("src.server.find_default_cookies", return_value="cookies.txt"), \
-         patch("src.server.parse_cookie_file", return_value="session=xyz"), \
-         patch.object(ComixAPI, "get_user_history", return_value=[{"title": "History Series"}]):
+    with patch.object(ComixAPI, "get_user_history", return_value=[{"title": "History Series"}]):
         resp1 = client.get("/api/user/history?page=1&limit=20")
         data1 = resp1.json() if resp1.status_code == 200 else {}
         passed1 = resp1.status_code == 200 and data1.get("count") == 1
@@ -249,22 +244,20 @@ def verify_all():
         record_result("History (Alias)", "GET /api/history", resp2.status_code, passed2, f"Count: {data2.get('count')}")
 
     # 21. GET /api/user/export (MAL, CSV, JSON)
-    with patch("src.server.find_default_cookies", return_value="cookies.txt"), \
-         patch("src.server.parse_cookie_file", return_value="session=xyz"):
-        with patch.object(ComixAPI, "export_user_bookmarks", return_value="<myanimelist></myanimelist>"):
-            resp_mal = client.get("/api/user/export?format=mal")
-            passed_mal = resp_mal.status_code == 200 and "application/xml" in resp_mal.headers.get("content-type", "")
-            record_result("Export Bookmarks (MAL)", "GET /api/user/export?format=mal", resp_mal.status_code, passed_mal, f"Content-Type: {resp_mal.headers.get('content-type')}")
+    with patch.object(ComixAPI, "export_user_bookmarks", return_value="<myanimelist></myanimelist>"):
+        resp_mal = client.get("/api/user/export?format=mal")
+        passed_mal = resp_mal.status_code == 200 and "application/xml" in resp_mal.headers.get("content-type", "")
+        record_result("Export Bookmarks (MAL)", "GET /api/user/export?format=mal", resp_mal.status_code, passed_mal, f"Content-Type: {resp_mal.headers.get('content-type')}")
 
-        with patch.object(ComixAPI, "export_user_bookmarks", return_value="ID,Title,Chapter\n1,Solo,10"):
-            resp_csv = client.get("/api/user/export?format=csv")
-            passed_csv = resp_csv.status_code == 200 and "text/csv" in resp_csv.headers.get("content-type", "")
-            record_result("Export Bookmarks (CSV)", "GET /api/user/export?format=csv", resp_csv.status_code, passed_csv, f"Content-Type: {resp_csv.headers.get('content-type')}")
+    with patch.object(ComixAPI, "export_user_bookmarks", return_value="ID,Title,Chapter\n1,Solo,10"):
+        resp_csv = client.get("/api/user/export?format=csv")
+        passed_csv = resp_csv.status_code == 200 and "text/csv" in resp_csv.headers.get("content-type", "")
+        record_result("Export Bookmarks (CSV)", "GET /api/user/export?format=csv", resp_csv.status_code, passed_csv, f"Content-Type: {resp_csv.headers.get('content-type')}")
 
-        with patch.object(ComixAPI, "export_user_bookmarks", return_value='[{"title": "Solo"}]'):
-            resp_json = client.get("/api/user/export?format=json")
-            passed_json = resp_json.status_code == 200 and "application/json" in resp_json.headers.get("content-type", "")
-            record_result("Export Bookmarks (JSON)", "GET /api/user/export?format=json", resp_json.status_code, passed_json, f"Content-Type: {resp_json.headers.get('content-type')}")
+    with patch.object(ComixAPI, "export_user_bookmarks", return_value='[{"title": "Solo"}]'):
+        resp_json = client.get("/api/user/export?format=json")
+        passed_json = resp_json.status_code == 200 and "application/json" in resp_json.headers.get("content-type", "")
+        record_result("Export Bookmarks (JSON)", "GET /api/user/export?format=json", resp_json.status_code, passed_json, f"Content-Type: {resp_json.headers.get('content-type')}")
 
     # 22. POST /api/download/chapter
     fake_ch_file = Path("./tests/dummy_ch.cbz")

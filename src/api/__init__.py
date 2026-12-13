@@ -1,5 +1,5 @@
 """
-API package for Comix.to network requests and client security emulation.
+API package for Comix (comix.li) network requests and client security emulation.
 """
 
 from .client import ComixAPI

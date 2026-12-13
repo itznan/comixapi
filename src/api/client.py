@@ -1,7 +1,8 @@
 """
-Core HTTP client, session bootstrap, CFG token extraction, and URL parser for Comix.to.
+Core HTTP client, session bootstrap, CFG token extraction, and URL parser for Comix (comix.li).
 """
 
+import base64
 import re
 import json
 import time
@@ -9,13 +10,6 @@ from pathlib import Path
 from urllib.parse import urlparse, urljoin
 import urllib.request
 import urllib.error
-
-try:
-    from curl_cffi import requests as cffi_requests
-    HAS_CURL_CFFI = True
-except ImportError:
-    cffi_requests = None
-    HAS_CURL_CFFI = False
 
 from ..config import USER_AGENT, BASE_URL
 from ..bridge import NodeSignerBridge
@@ -26,11 +20,10 @@ from .collections import CollectionMixin
 
 
 class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
-    """Client for fetching and decrypting Comix.to metadata and chapters."""
+    """Client for fetching and decrypting Comix (comix.li) metadata and chapters."""
 
-    def __init__(self, raw_url_or_slug: str = "", cookie_header: str = ""):
+    def __init__(self, raw_url_or_slug: str = ""):
         self.raw_url_or_slug = raw_url_or_slug.strip() if raw_url_or_slug else ""
-        self.cookie_header = cookie_header
         self.manga_hid = None
         self.manga_slug = None
         self.manga_title = None
@@ -53,8 +46,6 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
             "Accept": "application/json, text/plain, */*" if is_json else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Referer": BASE_URL,
         }
-        if self.cookie_header:
-            headers["Cookie"] = self.cookie_header
         if is_json:
             headers["X-Requested-With"] = "XMLHttpRequest"
         if extra_headers:
@@ -62,47 +53,23 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
 
         last_err = None
         for attempt in range(retries):
-            # 1. Prefer lightweight curl_cffi with browser TLS impersonation
-            if HAS_CURL_CFFI and cffi_requests:
-                try:
-                    cookie_dict = (
-                        {k.strip(): v.strip() for k, v in [c.split("=", 1) for c in self.cookie_header.split("; ") if "=" in c]}
-                        if self.cookie_header else None
-                    )
-                    cffi_headers = {k: v for k, v in headers.items() if k.lower() != "cookie"}
-                    resp = cffi_requests.get(
-                        url,
-                        headers=cffi_headers,
-                        cookies=cookie_dict,
-                        impersonate="chrome",
-                        timeout=15,
-                        allow_redirects=True
-                    )
-                    if resp.status_code == 403:
-                        raise urllib.error.HTTPError(url, 403, "Forbidden", resp.headers, None)
-                    if resp.status_code == 404:
-                        raise urllib.error.HTTPError(url, 404, "Not Found", resp.headers, None)
-                    if resp.status_code >= 400:
-                        raise urllib.error.HTTPError(url, resp.status_code, f"HTTP Error {resp.status_code}", resp.headers, None)
-
-                    if is_json:
-                        return resp.json()
-                    return resp.text
-                except urllib.error.HTTPError:
-                    raise
-                except Exception as e:
-                    last_err = e
-                    time.sleep(1.0 * (attempt + 1))
-                    continue
-
-            # 2. Fallback to standard urllib.request
             try:
                 req = urllib.request.Request(url, headers=headers)
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     data = resp.read()
                     if is_json:
+                        x_enc = None
+                        if getattr(resp, "headers", None):
+                            x_enc = resp.headers.get("x-enc") or resp.headers.get("X-Enc")
+                        if isinstance(x_enc, str) and x_enc.strip():
+                            return {
+                                "__enc_b64__": base64.b64encode(data).decode("ascii"),
+                                "__headers__": {"x-enc": x_enc.strip()},
+                            }
                         return json.loads(data.decode("utf-8"))
                     return data.decode("utf-8", errors="replace")
+            except urllib.error.HTTPError:
+                raise
             except Exception as e:
                 last_err = e
                 time.sleep(1.0 * (attempt + 1))
@@ -187,14 +154,14 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
             html = self._http_get(title_url)
         else:
             title_url = BASE_URL
-            print(f"[*] Initializing Comix.to session: {title_url}")
+            print(f"[*] Initializing Comix session: {title_url}")
             html = self._http_get(title_url)
 
         # 1. Extract CFG token
         cfg_match = re.search(r'<meta[^>]+name=["\']cfg["\'][^>]+content=["\']([^"\']+)["\']', html) or \
                     re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']cfg["\']', html)
         if not cfg_match:
-            raise RuntimeError("Could not find <meta name='cfg'> token. Cloudflare or layout change detected.")
+            raise RuntimeError("Could not find <meta name='cfg'> token. Site layout change detected.")
         self.cfg_token = cfg_match.group(1)
 
         # 2. Extract title & rich metadata
@@ -209,7 +176,14 @@ class ComixAPI(ChapterMixin, SearchMixin, UserMixin, CollectionMixin):
                         self.manga_title = v.get("title")
                         if not self.manga_hid:
                             self.manga_hid = v.get("hid")
-                            self.manga_slug = f"{self.manga_hid}-{v.get('slug', '')}"
+                            slug_val = v.get("slug") or ""
+                            url_val = v.get("url") or ""
+                            if slug_val:
+                                self.manga_slug = f"{self.manga_hid}-{slug_val}"
+                            elif "/title/" in url_val:
+                                self.manga_slug = url_val.split("/title/", 1)[1].strip("/")
+                            else:
+                                self.manga_slug = self.manga_hid
                         break
             except Exception:
                 pass

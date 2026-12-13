@@ -25,7 +25,7 @@ class SearchMixin:
         year_to: int = None,
         return_meta: bool = False
     ) -> Any:
-        """Search manga on Comix.to with optional filters, sorting, and pagination metadata."""
+        """Search manga on Comix with optional filters, sorting, and pagination metadata."""
         if not self.bridge:
             self.bootstrap()
 
@@ -219,7 +219,7 @@ class SearchMixin:
         return items
 
     def get_top_titles(self, type_filter: str = "trending", days: int = 1, limit: int = 20) -> list:
-        """Fetch top or trending titles on Comix.to."""
+        """Fetch top or trending titles on Comix."""
         if not self.bridge:
             self.bootstrap()
 
@@ -230,7 +230,7 @@ class SearchMixin:
         elif trend_type not in ("trending", "follows"):
             trend_type = "trending"
 
-        # Comix.to supports days 1, 7, 30 for trending; 1, 7 for follows
+        # Comix supports days 1, 7, 30 for trending; 1, 7 for follows
         valid_days = int(days) if str(days).isdigit() else 1
         if trend_type == "follows" and valid_days > 7:
             valid_days = 7

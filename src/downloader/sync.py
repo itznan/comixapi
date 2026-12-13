@@ -4,7 +4,6 @@ Library synchronization, followed titles management, and reading list export wor
 
 import re
 from pathlib import Path
-from ..cookies import find_default_cookies, parse_cookie_file
 from ..utils import sanitize_filename, print_manga_table, parse_chapter_spec
 from ..metadata import download_cover, save_comic_info_xml
 from ..api import ComixAPI
@@ -46,30 +45,19 @@ class SyncMixin:
         cls,
         folder: str = None,
         interactive: bool = True,
-        cookie_file: str = None,
         downloader_options: dict = None
     ):
-        """Display all bookmarked / followed titles in user's Comix.to account with optional download."""
-        c_file = cookie_file or find_default_cookies()
-        if not c_file:
-            print("[!] Error: No cookies found. To view your library, provide 'comix.to_cookies.txt' with your logged-in session cookies.")
-            return None
-
-        c_header = parse_cookie_file(c_file) if c_file else ""
-        if not c_header:
-            print("[!] Error: Cookies file is empty or invalid.")
-            return None
-
-        api = ComixAPI("", cookie_header=c_header)
+        """Display all bookmarked / followed titles in user's Comix account with optional download."""
+        api = ComixAPI("")
         try:
-            print("[*] Fetching followed titles from your Comix.to account...")
+            print("[*] Fetching followed titles from your Comix account...")
             results = api.get_following_titles(folder=folder)
             if not results:
                 folder_msg = f" in folder '{folder}'" if folder else ""
                 print(f"[*] No bookmarked titles found{folder_msg} in your account.")
                 return None
 
-            title_hdr = f"📚 My Comix.to Reading List ({folder.title() if folder else 'All'})"
+            title_hdr = f"📚 My Comix Reading List ({folder.title() if folder else 'All'})"
             print_manga_table(results, title=title_hdr)
 
             if not interactive:
@@ -96,7 +84,6 @@ class SyncMixin:
                     continue
 
                 opts = downloader_options.copy() if downloader_options else {}
-                opts["cookie_file"] = c_file
                 chapter_range = opts.pop("chapter_range", None)
                 if not chapter_range:
                     ch_choice = input("\n[?] Enter chapters to download (e.g. 'all', '1-5', 'latest', '10+') [default: all]: ").strip()
@@ -128,21 +115,10 @@ class SyncMixin:
         page: int = 1,
         limit: int = 20,
         interactive: bool = True,
-        cookie_file: str = None,
         downloader_options: dict = None
     ):
         """Display recently read chapters from user's reading history with optional download."""
-        c_file = cookie_file or find_default_cookies()
-        if not c_file:
-            print("[!] Error: No cookies found. To view history, provide 'comix.to_cookies.txt' with your logged-in session cookies.")
-            return None
-
-        c_header = parse_cookie_file(c_file) if c_file else ""
-        if not c_header:
-            print("[!] Error: Cookies file is empty or invalid.")
-            return None
-
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         try:
             print(f"[*] Fetching recently read titles from history (limit: {limit})...")
             results = api.get_user_history(page=page, limit=limit)
@@ -170,7 +146,6 @@ class SyncMixin:
                         print(f"    Last Read Chapter: {last_read}")
 
                     opts = downloader_options.copy() if downloader_options else {}
-                    opts["cookie_file"] = c_file
                     chapter_range = opts.pop("chapter_range", None)
                     if not chapter_range:
                         def_prompt = f"{last_read}+" if last_read else "all"
@@ -194,25 +169,14 @@ class SyncMixin:
         folder: str = None,
         unread_only: bool = False,
         limit: int = None,
-        cookie_file: str = None,
         downloader_options: dict = None,
         dry_run: bool = False
     ):
         """Check all titles in user's reading list and download new/missing chapters."""
-        c_file = cookie_file or find_default_cookies()
-        if not c_file:
-            print("[!] Error: No cookies found. To sync your library, provide 'comix.to_cookies.txt' with your logged-in session cookies.")
-            return
-
-        c_header = parse_cookie_file(c_file) if c_file else ""
-        if not c_header:
-            print("[!] Error: Cookies file is empty or invalid.")
-            return
-
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         try:
             folder_desc = f" ({folder.title()})" if folder else ""
-            print(f"[*] Fetching followed titles{folder_desc} from your Comix.to account...")
+            print(f"[*] Fetching followed titles{folder_desc} from your Comix account...")
             following = api.get_following_titles(folder=folder)
             if not following:
                 print(f"[*] No bookmarked titles found in your account{folder_desc}.")
@@ -244,7 +208,6 @@ class SyncMixin:
 
                 opts = base_opts.copy()
                 opts["output_dir"] = manga_dir
-                opts["cookie_file"] = c_file
 
                 downloader = cls(target_url=url_slug, **opts)
                 try:
@@ -309,24 +272,13 @@ class SyncMixin:
     def export_bookmarks(
         cls,
         format_type: str = "mal",
-        output_file: str = None,
-        cookie_file: str = None
+        output_file: str = None
     ):
         """Export user bookmarks to MAL, AniList, CSV, or JSON format."""
-        c_file = cookie_file or find_default_cookies()
-        if not c_file:
-            print("[!] Error: No cookies found. To export bookmarks, provide 'comix.to_cookies.txt' with your logged-in session cookies.")
-            return None
-
-        c_header = parse_cookie_file(c_file) if c_file else ""
-        if not c_header:
-            print("[!] Error: Cookies file is empty or invalid.")
-            return None
-
-        api = ComixAPI("", cookie_header=c_header)
+        api = ComixAPI("")
         try:
             fmt = (format_type or "mal").strip().lower()
-            print(f"[*] Exporting Comix.to bookmarks in '{fmt.upper()}' format...")
+            print(f"[*] Exporting Comix bookmarks in '{fmt.upper()}' format...")
             data = api.export_user_bookmarks(format_type=fmt)
             if not data:
                 print("[!] Export returned empty data.")

@@ -15,12 +15,12 @@ from src.downloader import ComixDownloader
 
 def test_parse_collection_id():
     api = ComixAPI("")
-    assert api.parse_collection_id("https://comix.to/collection/123-top-10-dungeon-manhwa") == "123"
-    assert api.parse_collection_id("https://comix.to/collections/456") == "456"
+    assert api.parse_collection_id("https://comix.li/collection/123-top-10-dungeon-manhwa") == "123"
+    assert api.parse_collection_id("https://comix.li/collections/456") == "456"
     assert api.parse_collection_id("collection/789") == "789"
     assert api.parse_collection_id("999-staff-picks") == "999"
     assert api.parse_collection_id("42") == "42"
-    assert api.parse_collection_id("https://comix.to/collection/55-action?sort=views#top") == "55"
+    assert api.parse_collection_id("https://comix.li/collection/55-action?sort=views#top") == "55"
 
 
 def test_get_collection_metadata():
@@ -36,7 +36,7 @@ def test_get_collection_metadata():
     }
     api._http_get = MagicMock(return_value={})
 
-    meta = api.get_collection("https://comix.to/collection/123-top-10-dungeon-manhwa")
+    meta = api.get_collection("https://comix.li/collection/123-top-10-dungeon-manhwa")
     assert meta["id"] == 123
     assert meta["title"] == "Top 10 Dungeon Manhwa"
     assert meta["description"] == "Best dungeon crawl series"
@@ -87,7 +87,7 @@ def test_collection_dry_run_simulation(capsys):
          patch.object(ComixAPI, "close"):
 
         result = ComixDownloader.collection(
-            collection_target="https://comix.to/collection/77-curated-best",
+            collection_target="https://comix.li/collection/77-curated-best",
             interactive=False,
             dry_run=True,
             downloader_options={"chapter_range": "latest"}

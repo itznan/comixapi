@@ -59,8 +59,8 @@ def sample_metadata():
             "mb": "https://mangabaka.org/3397"
         },
         "poster": {
-            "large": "https://static.comix.to/4ec7/i/4/4d/68e0b7f60cecc.jpg",
-            "medium": "https://static.comix.to/4ec7/i/4/4d/68e0b7f60cecc@280.jpg"
+            "large": "https://comix.li/images/covers/4ec7/i/4/4d/68e0b7f60cecc.jpg",
+            "medium": "https://comix.li/images/covers/4ec7/i/4/4d/68e0b7f60cecc@280.jpg"
         }
     }
 

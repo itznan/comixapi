@@ -5,10 +5,6 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
-*.cookies.txt
-*_cookies.txt
-*cookies*.txt
-cookies.txt
 downloads/
 tests/
 .cache/
