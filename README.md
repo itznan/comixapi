@@ -7,7 +7,7 @@
 ![Docker](https://img.shields.io/badge/docker-ready-2496ED.svg?logo=docker&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-> **High-performance FastAPI REST API & scraper service for Comix (`comix.li`, `comix.st`, `comix.ws`) manga, manhwa & webtoons. Interactive Swagger UI, CORS image proxy, and Docker ready.**
+> **High-performance FastAPI manga API, manhwa API & comic REST API for Comix (`comix.li`, `comix.st`, `comix.ws` — formerly `comix.to`). Docker-ready scraper & reader backend with interactive Swagger UI, CORS image proxy, SFW filtering, and PDF, CBZ & EPUB chapter downloads.**
 
 *Looking for the standalone terminal CLI tool? Check out [comix-downloader](https://github.com/itznan/comix-downloader).*
 
@@ -15,14 +15,16 @@
 
 ## Features
 
-- **Interactive Documentation**: Auto-generated interactive **Swagger UI (`/docs`)** and **ReDoc (`/redoc`)**.
-- **CORS & CORP Image Proxy**: Built-in `/api/image` endpoint providing permissive CORS and Cross-Origin Resource Policy (CORP) headers for web readers.
-- **Rich Catalogue & Metadata**: Search comics, browse categories, filter by genre/demographic/status, and retrieve full chapter indices.
-- **Client Security Emulation**: Dynamic Node.js security VM bridge (`comix_signer.js`) for signature generation and `x-enc` payload decryption.
-- **SFW & NSFW Filtering**: Optional content filtering on homepage and search feeds for safe reader applications.
-- **User Library Integration**: Endpoints to fetch bookmarks, reading history, and follows.
-- **Format Compilers**: Multi-format exports into `.cbz` (with `ComicInfo.xml`), `.epub`, and merged `.pdf` documents.
-- **Docker & Production Ready**: Pre-configured `Dockerfile` and `docker-compose.yml` with multi-stage builds and automated testing.
+- **Interactive API Documentation**: Auto-generated **Swagger UI (`/docs`)**, **ReDoc (`/redoc`)**, and OpenAPI schema (`/openapi.json`).
+- **CORS & CORP Image Proxy**: Built-in `/api/image` proxy with SSRF protection, 20 MB limit, and permissive CORS / Cross-Origin-Resource-Policy headers so manga and comic pages render directly in web readers.
+- **Complete Search, Browse & Filter API**: Query manga, manhwa, comics, webtoons, and manhua by keyword, genre, demographic, release year, status, and sort order.
+- **Full Comix Mirror Support**: Supports **`comix.li`**, **`comix.st`**, and **`comix.ws`** (configurable via `COMIX_BASE_URL`, supporting legacy `comix.to` workflows).
+- **SFW / NSFW Filtering**: Suppress mature titles on homepage, search, browse, filter, and detail endpoints with `?sfw=true` or `?nsfw=false`.
+- **Chapter & Scanlation Endpoints**: Retrieve deduplicated chapter lists, scanlation teams, and decrypted chapter page URLs.
+- **User Library & Tracker Exports**: Endpoints for followed reading lists, reading history, and exports to **MyAnimeList** (MAL XML), **AniList** (JSON), CSV, JSON, and TXT.
+- **On-Demand PDF, CBZ & EPUB Downloads**: `POST` endpoints to download chapters or merged volumes as `.pdf`, `.cbz` (with `ComicInfo.xml` & cover art for **Kavita**, **Komga**, **Mihon**, and **Tachiyomi**), or `.epub`.
+- **Client Security Emulation**: Embedded Node.js signer VM (`comix_signer.js`) for request signing and `x-enc` decryption.
+- **Docker & Production Ready**: Pre-configured `Dockerfile` (with Python 3.11, Node.js, and `aria2`) and `docker-compose.yml` with health checks.
 
 ---
 
@@ -30,7 +32,7 @@
 
 ### 1. Run with Docker Compose (Recommended)
 
-Start the production container with persistent caching in a single command:
+Start the containerized FastAPI service with persistent downloads in one command:
 
 ```bash
 docker compose up -d
@@ -54,12 +56,12 @@ docker compose up -d
    ```bash
    pip install -r requirements.txt
    ```
-   *(Ensure Node.js 18+ is installed on your system for client security VM computation).*
+   *(Requires **Python 3.10+** and **Node.js 18+** for client security VM computation. Install `aria2c` optionally for faster downloads.)*
 
 3. **Start the API server:**
    ```bash
    python main.py
-   # or with custom host/port:
+   # or with Uvicorn directly:
    uvicorn src.server:app --host 0.0.0.0 --port 8000 --reload
    ```
 
@@ -67,42 +69,66 @@ docker compose up -d
 
 ## REST API Endpoints Reference
 
-All responses follow standard HTTP semantics with CORS enabled for frontend web apps.
+All responses follow standard HTTP/JSON semantics with CORS enabled for web manga readers, mobile clients, Discord bots, and dashboards.
 
-### Core & Diagnostics
+### Core & Image Proxy
 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/` | Redirects automatically to `/docs` (Swagger UI) |
-| `GET` | `/api/health` | Service health status and system dependencies |
-| `GET` | `/api/image?url=...` | High-speed CORS & CORP image proxy for web readers |
+| `GET` | `/api/health` | Service health status, version, and `aria2c` accelerator availability |
+| `GET` | `/api/image?url=...` | CORS & CORP image proxy with SSRF protection for browser `<img>` tags |
 
-### Search & Discovery
-
-| Method | Endpoint | Query Parameters | Description |
-|---|---|---|---|
-| `GET` | `/api/search` | `q`, `limit`, `type`, `status`, `genre`, `demographic`, `sort` | Search titles with flexible multi-field filtering |
-| `GET` | `/api/trending` | `days` (1, 7, 30), `limit`, `type` (`trending`, `follows`) | Fetch trending and top-followed comics |
-| `GET` | `/api/manga/home` | `nsfw` (`true`/`false`) | Formatted home feed (trending, latest updates, popular) |
-| `GET` | `/api/manga/browse` | `page`, `limit`, `sort`, `type`, `nsfw` | Paginated catalogue browsing |
-| `GET` | `/api/collection/{id}` | `page`, `limit` | Retrieve curated reading collections |
-
-### Manga & Chapter Details
+### Manga Reader API (Search, Browse, Filter & Read)
 
 | Method | Endpoint | Query Parameters | Description |
 |---|---|---|---|
-| `GET` | `/api/title/{slug_or_id}` | | Full metadata, synopsis, authors, and genres |
-| `GET` | `/api/title/{slug_or_id}/chapters` | `page`, `limit`, `lang`, `group` | List available chapters with scanlator groups |
-| `GET` | `/api/chapter/{chapter_id}/pages` | | Decrypted high-resolution image URLs for a chapter |
+| `GET` | `/api/manga/home` | `sfw`, `nsfw` | Homepage feed (`popular` trending + `latest` updates) |
+| `GET` | `/api/manga/search` | `q`, `sfw`, `nsfw`, `type`/`types[]`, `status`, `genre`/`genres[]`, `content_rating[]`, `demographic`/`demographics`, `sort`, `year_from`, `year_to`, `page`, `limit` | Advanced manga/manhwa/comic search with pagination |
+| `GET` | `/api/manga/browse` | `sfw`, `nsfw`, `sort`, `page`, `limit`, `type`/`types[]`, `status`, `demographic`/`demographics` | Paginated catalogue browsing (`newest` by default) |
+| `GET` | `/api/manga/filter` | `genres`/`genre`/`genres[]`, `type`/`types[]`, `status`, `demographic`/`demographics`, `content_rating[]`, `sort`, `sfw`, `nsfw`, `page`, `limit` | Filter manga by genres, type, status, and demographic |
+| `GET` | `/api/manga/read` | `chapterId` (or `chapter_id`) | Fetch decrypted chapter page URLs wrapped in `/api/image` proxy |
+| `GET` | `/api/chapter/{chapter_id}/pages` | | REST path alias for `/api/manga/read` |
+| `GET` | `/api/manga/collections/{id}` | | Curated collection metadata and mapped comic items |
 
-### User Library
+### Manga Details, Chapters & Scanlation Groups
+
+| Method | Endpoint | Query Parameters | Description |
+|---|---|---|---|
+| `GET` | `/api/manga/{slug_or_id}` | `sfw` | Full metadata, synopsis, authors, artists, genres & scanlation groups |
+| `GET` | `/api/title/{slug_or_id}` | `sfw` | Alias for `/api/manga/{slug_or_id}` |
+| `GET` | `/api/manga/{slug_or_id}/chapters` | `lang`, `group`, `range`, `page`, `limit`, `scanlation_group_id` | Paginated or range-filtered deduplicated chapter list |
+| `GET` | `/api/title/{slug_or_id}/chapters` | `lang`, `group`, `range`, `page`, `limit`, `scanlation_group_id` | Alias for `/api/manga/{slug_or_id}/chapters` |
+| `GET` | `/api/manga/{slug_or_id}/groups` | | List all scanlation groups for a title |
+| `GET` | `/api/title/{slug_or_id}/groups` | | Alias for `/api/manga/{slug_or_id}/groups` |
+
+### Collections & Discovery
+
+| Method | Endpoint | Query Parameters | Description |
+|---|---|---|---|
+| `GET` | `/api/collections/{collection_id}` | | Retrieve raw items inside a curated reading collection |
+| `GET` | `/api/collection/{id}` | | Alias for `/api/collections/{collection_id}` |
+| `GET` | `/api/search` | `q`, `type`, `status`, `genres`/`genre`, `demographics`/`demographic`, `sort`, `limit` | Legacy keyword search endpoint |
+| `GET` | `/api/trending` | `trend_type`/`type` (`trending`, `follows`), `days` (`1`, `7`, `30`), `limit` | Trending and most-followed comics |
+
+### User Library & Exports
 
 Pass account cookies per request via the `X-Comix-Cookies` header or server-wide via `COMIX_COOKIES` / `COMIX_COOKIES_FILE`.
 
 | Method | Endpoint | Query Parameters | Description |
 |---|---|---|---|
-| `GET` | `/api/following` | `page`, `folder` | Get followed reading list (`reading`, `completed`, etc.) |
-| `GET` | `/api/history` | `page` | Get user reading history |
+| `GET` | `/api/user/following` | `folder` (`reading`, `completed`, `paused`, `dropped`, `planning`), `limit` | Get followed/bookmarked reading list |
+| `GET` | `/api/following` | `folder`, `limit` | Alias for `/api/user/following` |
+| `GET` | `/api/user/history` | `page`, `limit` | Get account reading history |
+| `GET` | `/api/history` | `page`, `limit` | Alias for `/api/user/history` |
+| `GET` | `/api/user/export` | `format` (`mal`, `anilist`, `csv`, `json`, `txt`) | Export reading list to MyAnimeList XML, AniList JSON, CSV, JSON, or TXT |
+
+### Document Downloader (`CBZ`, `PDF`, `EPUB`)
+
+| Method | Endpoint | JSON Body Fields | Description |
+|---|---|---|---|
+| `POST` | `/api/download/chapter` | `manga`, `chapter_number`, `format` (`cbz`, `pdf`, `epub`, `both`), `preferred_group` | Download and package a single chapter |
+| `POST` | `/api/download/series` | `manga`, `chapter_range` (`latest`, `1-5`, `10+`, `all`), `format` (`cbz`, `pdf`, `epub`), `merge`, `preferred_group` | Batch download chapters with optional volume merge |
 
 ---
 
@@ -120,20 +146,27 @@ Test queries, inspect request schemas, and execute live API calls directly from 
 
 | Variable | Description | Default |
 |---|---|---|
-| `HOST` | Server bind interface | `0.0.0.0` |
-| `PORT` | Server listen port | `8000` |
+| `HOST` | Server bind interface (`main.py`) | `0.0.0.0` |
+| `PORT` | Server listen port (`main.py`) | `8000` |
+| `RELOAD` | Enable Uvicorn auto-reload (`true` / `false`, `main.py`) | `false` |
 | `COMIX_BASE_URL` | Default Comix mirror (`comix.li`, `comix.st`, or `comix.ws`) | `https://comix.li` |
-| `COMIX_COOKIES` | Optional Cookie header string or Netscape cookie text for user routes | *Unset* |
+| `COMIX_COOKIES` | Optional `Cookie` header string or Netscape cookie text for user routes | *Unset* |
 | `COMIX_COOKIES_FILE` | Optional path to a Netscape `cookies.txt` file for user routes | *Unset* |
 
 ---
 
 ## Testing & Quality Assurance
 
-Run the comprehensive test suite with coverage:
+Run the test suite with coverage:
 
 ```bash
 pytest -v --cov=src
+```
+
+Verify all API commands and routes:
+
+```bash
+python tests/verify_all_commands.py
 ```
 
 Lint with Ruff:
@@ -146,7 +179,7 @@ ruff check .
 
 ## Related Projects
 
-- **[comix-downloader](https://github.com/itznan/comix-downloader)**: Interactive CLI tool for searching, syncing libraries, and downloading `.cbz`, `.pdf`, and `.epub` archives with `ComicInfo.xml` metadata.
+- **[comix-downloader](https://github.com/itznan/comix-downloader)**: Free Python CLI manga, manhwa & comic downloader for Comix (`comix.li` / `comix.st` / `comix.ws`) supporting PDF, CBZ, EPUB, library sync, and `ComicInfo.xml` metadata.
 
 ---
 
